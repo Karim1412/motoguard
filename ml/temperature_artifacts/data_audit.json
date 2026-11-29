@@ -1,0 +1,652 @@
+{
+  "source": "paderborn_measured",
+  "dataset_url": "https://www.kaggle.com/datasets/wkirgsn/electric-motor-temperature",
+  "license": "CC BY-SA 4.0",
+  "authors": "Wilhelm Kirchg\u00e4ssner, Oliver Wallscheid, Joachim B\u00f6cker",
+  "raw_file": "measures_v2.csv",
+  "sha256": "78f3d150f0f2ad9c5dc7ff24dd12c00d386ad530f48c1589ad24fcd88867d3ad",
+  "raw_rows": 1330816,
+  "raw_columns": [
+    "u_q",
+    "coolant",
+    "stator_winding",
+    "u_d",
+    "stator_tooth",
+    "motor_speed",
+    "i_d",
+    "i_q",
+    "pm",
+    "stator_yoke",
+    "ambient",
+    "torque",
+    "profile_id"
+  ],
+  "profile_count": 69,
+  "recorded_hours": 184.83555555555554,
+  "aggregation_s": 5.0,
+  "audited_utc": "2026-11-29T21:48:54.713391+00:00",
+  "health_label_note": "Temperature-estimation recordings; no per-row cooling-fault labels or MotoGuard health certification.",
+  "profiles": [
+    {
+      "profile_id": 17,
+      "raw_rows": 15964,
+      "aggregated_rows": 1596,
+      "duration_s": 7982.0,
+      "trailing_rows_discarded": 4,
+      "first_observed_winding_c": 19.086669921875,
+      "first_coolant_c": 18.80517196655273
+    },
+    {
+      "profile_id": 5,
+      "raw_rows": 14788,
+      "aggregated_rows": 1478,
+      "duration_s": 7394.0,
+      "trailing_rows_discarded": 8,
+      "first_observed_winding_c": 19.063377380371094,
+      "first_coolant_c": 18.02456283569336
+    },
+    {
+      "profile_id": 12,
+      "raw_rows": 21942,
+      "aggregated_rows": 2194,
+      "duration_s": 10971.0,
+      "trailing_rows_discarded": 2,
+      "first_observed_winding_c": 19.4943904876709,
+      "first_coolant_c": 18.19669532775879
+    },
+    {
+      "profile_id": 32,
+      "raw_rows": 20960,
+      "aggregated_rows": 2096,
+      "duration_s": 10480.0,
+      "trailing_rows_discarded": 0,
+      "first_observed_winding_c": 19.525938034057617,
+      "first_coolant_c": 21.39365577697754
+    },
+    {
+      "profile_id": 21,
+      "raw_rows": 17321,
+      "aggregated_rows": 1732,
+      "duration_s": 8660.5,
+      "trailing_rows_discarded": 1,
+      "first_observed_winding_c": 19.775758743286133,
+      "first_coolant_c": 18.724140167236328
+    },
+    {
+      "profile_id": 2,
+      "raw_rows": 19357,
+      "aggregated_rows": 1935,
+      "duration_s": 9678.5,
+      "trailing_rows_discarded": 7,
+      "first_observed_winding_c": 19.729196548461918,
+      "first_coolant_c": 15.717488288879396
+    },
+    {
+      "profile_id": 4,
+      "raw_rows": 33424,
+      "aggregated_rows": 3342,
+      "duration_s": 16712.0,
+      "trailing_rows_discarded": 4,
+      "first_observed_winding_c": 18.636781692504883,
+      "first_coolant_c": 17.558940887451172
+    },
+    {
+      "profile_id": 7,
+      "raw_rows": 14651,
+      "aggregated_rows": 1465,
+      "duration_s": 7325.5,
+      "trailing_rows_discarded": 1,
+      "first_observed_winding_c": 19.85062026977539,
+      "first_coolant_c": 18.67616271972656
+    },
+    {
+      "profile_id": 19,
+      "raw_rows": 10410,
+      "aggregated_rows": 1041,
+      "duration_s": 5205.0,
+      "trailing_rows_discarded": 0,
+      "first_observed_winding_c": 19.15756607055664,
+      "first_coolant_c": 19.277172088623047
+    },
+    {
+      "profile_id": 3,
+      "raw_rows": 19248,
+      "aggregated_rows": 1924,
+      "duration_s": 9624.0,
+      "trailing_rows_discarded": 8,
+      "first_observed_winding_c": 19.85062026977539,
+      "first_coolant_c": 19.3006591796875
+    },
+    {
+      "profile_id": 9,
+      "raw_rows": 20336,
+      "aggregated_rows": 2033,
+      "duration_s": 10168.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 19.291858673095703,
+      "first_coolant_c": 18.479969024658203
+    },
+    {
+      "profile_id": 23,
+      "raw_rows": 11856,
+      "aggregated_rows": 1185,
+      "duration_s": 5928.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 19.85062026977539,
+      "first_coolant_c": 20.248756408691406
+    },
+    {
+      "profile_id": 27,
+      "raw_rows": 35361,
+      "aggregated_rows": 3536,
+      "duration_s": 17680.5,
+      "trailing_rows_discarded": 1,
+      "first_observed_winding_c": 19.17616081237793,
+      "first_coolant_c": 18.41977310180664
+    },
+    {
+      "profile_id": 26,
+      "raw_rows": 16666,
+      "aggregated_rows": 1666,
+      "duration_s": 8333.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 19.851661682128903,
+      "first_coolant_c": 17.15162467956543
+    },
+    {
+      "profile_id": 11,
+      "raw_rows": 7887,
+      "aggregated_rows": 788,
+      "duration_s": 3943.5,
+      "trailing_rows_discarded": 7,
+      "first_observed_winding_c": 18.834646224975582,
+      "first_coolant_c": 17.487390518188477
+    },
+    {
+      "profile_id": 6,
+      "raw_rows": 40388,
+      "aggregated_rows": 4038,
+      "duration_s": 20194.0,
+      "trailing_rows_discarded": 8,
+      "first_observed_winding_c": 19.105661392211918,
+      "first_coolant_c": 17.2159423828125
+    },
+    {
+      "profile_id": 10,
+      "raw_rows": 15256,
+      "aggregated_rows": 1525,
+      "duration_s": 7628.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 18.99946403503418,
+      "first_coolant_c": 18.81536293029785
+    },
+    {
+      "profile_id": 13,
+      "raw_rows": 35906,
+      "aggregated_rows": 3590,
+      "duration_s": 17953.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 19.09334373474121,
+      "first_coolant_c": 18.35944938659668
+    },
+    {
+      "profile_id": 31,
+      "raw_rows": 15587,
+      "aggregated_rows": 1558,
+      "duration_s": 7793.5,
+      "trailing_rows_discarded": 7,
+      "first_observed_winding_c": 19.270832061767575,
+      "first_coolant_c": 18.56201934814453
+    },
+    {
+      "profile_id": 18,
+      "raw_rows": 37732,
+      "aggregated_rows": 3773,
+      "duration_s": 18866.0,
+      "trailing_rows_discarded": 2,
+      "first_observed_winding_c": 19.77583885192871,
+      "first_coolant_c": 18.21966552734375
+    },
+    {
+      "profile_id": 30,
+      "raw_rows": 23863,
+      "aggregated_rows": 2386,
+      "duration_s": 11931.5,
+      "trailing_rows_discarded": 3,
+      "first_observed_winding_c": 19.494613647460938,
+      "first_coolant_c": 16.68386459350586
+    },
+    {
+      "profile_id": 29,
+      "raw_rows": 21358,
+      "aggregated_rows": 2135,
+      "duration_s": 10679.0,
+      "trailing_rows_discarded": 8,
+      "first_observed_winding_c": 19.85062026977539,
+      "first_coolant_c": 19.6416015625
+    },
+    {
+      "profile_id": 8,
+      "raw_rows": 18757,
+      "aggregated_rows": 1875,
+      "duration_s": 9378.5,
+      "trailing_rows_discarded": 7,
+      "first_observed_winding_c": 19.948320388793945,
+      "first_coolant_c": 15.940979957580566
+    },
+    {
+      "profile_id": 24,
+      "raw_rows": 15015,
+      "aggregated_rows": 1501,
+      "duration_s": 7507.5,
+      "trailing_rows_discarded": 5,
+      "first_observed_winding_c": 19.84316062927246,
+      "first_coolant_c": 19.698469161987305
+    },
+    {
+      "profile_id": 20,
+      "raw_rows": 43971,
+      "aggregated_rows": 4397,
+      "duration_s": 21985.5,
+      "trailing_rows_discarded": 1,
+      "first_observed_winding_c": 19.178789138793945,
+      "first_coolant_c": 18.425649642944336
+    },
+    {
+      "profile_id": 15,
+      "raw_rows": 18124,
+      "aggregated_rows": 1812,
+      "duration_s": 9062.0,
+      "trailing_rows_discarded": 4,
+      "first_observed_winding_c": 19.169321060180664,
+      "first_coolant_c": 18.348358154296875
+    },
+    {
+      "profile_id": 14,
+      "raw_rows": 18598,
+      "aggregated_rows": 1859,
+      "duration_s": 9299.0,
+      "trailing_rows_discarded": 8,
+      "first_observed_winding_c": 19.227672576904297,
+      "first_coolant_c": 18.955907821655277
+    },
+    {
+      "profile_id": 16,
+      "raw_rows": 20645,
+      "aggregated_rows": 2064,
+      "duration_s": 10322.5,
+      "trailing_rows_discarded": 5,
+      "first_observed_winding_c": 19.254295349121094,
+      "first_coolant_c": 18.757369995117188
+    },
+    {
+      "profile_id": 36,
+      "raw_rows": 22609,
+      "aggregated_rows": 2260,
+      "duration_s": 11304.5,
+      "trailing_rows_discarded": 9,
+      "first_observed_winding_c": 19.517452239990234,
+      "first_coolant_c": 21.834043502807617
+    },
+    {
+      "profile_id": 74,
+      "raw_rows": 23761,
+      "aggregated_rows": 2376,
+      "duration_s": 11880.5,
+      "trailing_rows_discarded": 1,
+      "first_observed_winding_c": 75.4450332180805,
+      "first_coolant_c": 72.52015222383093
+    },
+    {
+      "profile_id": 75,
+      "raw_rows": 13472,
+      "aggregated_rows": 1347,
+      "duration_s": 6736.0,
+      "trailing_rows_discarded": 2,
+      "first_observed_winding_c": 23.14081376166578,
+      "first_coolant_c": 23.531098333143685
+    },
+    {
+      "profile_id": 41,
+      "raw_rows": 16700,
+      "aggregated_rows": 1670,
+      "duration_s": 8350.0,
+      "trailing_rows_discarded": 0,
+      "first_observed_winding_c": 36.731020303455374,
+      "first_coolant_c": 40.246815592800566
+    },
+    {
+      "profile_id": 68,
+      "raw_rows": 23331,
+      "aggregated_rows": 2333,
+      "duration_s": 11665.5,
+      "trailing_rows_discarded": 1,
+      "first_observed_winding_c": 26.401551925554163,
+      "first_coolant_c": 26.94873853515094
+    },
+    {
+      "profile_id": 50,
+      "raw_rows": 10810,
+      "aggregated_rows": 1081,
+      "duration_s": 5405.0,
+      "trailing_rows_discarded": 0,
+      "first_observed_winding_c": 44.34094882284186,
+      "first_coolant_c": 39.64174486503926
+    },
+    {
+      "profile_id": 53,
+      "raw_rows": 32442,
+      "aggregated_rows": 3244,
+      "duration_s": 16221.0,
+      "trailing_rows_discarded": 2,
+      "first_observed_winding_c": 24.655130170324764,
+      "first_coolant_c": 18.596332091978443
+    },
+    {
+      "profile_id": 49,
+      "raw_rows": 10816,
+      "aggregated_rows": 1081,
+      "duration_s": 5408.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 49.32831986241862,
+      "first_coolant_c": 49.96241449053322
+    },
+    {
+      "profile_id": 81,
+      "raw_rows": 17672,
+      "aggregated_rows": 1767,
+      "duration_s": 8836.0,
+      "trailing_rows_discarded": 2,
+      "first_observed_winding_c": 23.68583068231215,
+      "first_coolant_c": 24.74363069288464
+    },
+    {
+      "profile_id": 80,
+      "raw_rows": 23824,
+      "aggregated_rows": 2382,
+      "duration_s": 11912.0,
+      "trailing_rows_discarded": 4,
+      "first_observed_winding_c": 24.793560054643088,
+      "first_coolant_c": 25.771389479973447
+    },
+    {
+      "profile_id": 59,
+      "raw_rows": 7475,
+      "aggregated_rows": 747,
+      "duration_s": 3737.5,
+      "trailing_rows_discarded": 5,
+      "first_observed_winding_c": 78.71635930034876,
+      "first_coolant_c": 81.48964233920795
+    },
+    {
+      "profile_id": 54,
+      "raw_rows": 10807,
+      "aggregated_rows": 1080,
+      "duration_s": 5403.5,
+      "trailing_rows_discarded": 7,
+      "first_observed_winding_c": 31.93083853014152,
+      "first_coolant_c": 33.1521246709215
+    },
+    {
+      "profile_id": 57,
+      "raw_rows": 14403,
+      "aggregated_rows": 1440,
+      "duration_s": 7201.5,
+      "trailing_rows_discarded": 3,
+      "first_observed_winding_c": 24.684664429548576,
+      "first_coolant_c": 24.61722008166121
+    },
+    {
+      "profile_id": 70,
+      "raw_rows": 25677,
+      "aggregated_rows": 2567,
+      "duration_s": 12838.5,
+      "trailing_rows_discarded": 7,
+      "first_observed_winding_c": 29.48340719330614,
+      "first_coolant_c": 28.78903095167376
+    },
+    {
+      "profile_id": 51,
+      "raw_rows": 6261,
+      "aggregated_rows": 626,
+      "duration_s": 3130.5,
+      "trailing_rows_discarded": 1,
+      "first_observed_winding_c": 45.98617532616149,
+      "first_coolant_c": 50.44129440429335
+    },
+    {
+      "profile_id": 55,
+      "raw_rows": 10807,
+      "aggregated_rows": 1080,
+      "duration_s": 5403.5,
+      "trailing_rows_discarded": 7,
+      "first_observed_winding_c": 33.72812403769461,
+      "first_coolant_c": 34.739328612234765
+    },
+    {
+      "profile_id": 45,
+      "raw_rows": 17142,
+      "aggregated_rows": 1714,
+      "duration_s": 8571.0,
+      "trailing_rows_discarded": 2,
+      "first_observed_winding_c": 31.52147711470493,
+      "first_coolant_c": 35.0348195753651
+    },
+    {
+      "profile_id": 69,
+      "raw_rows": 15350,
+      "aggregated_rows": 1535,
+      "duration_s": 7675.0,
+      "trailing_rows_discarded": 0,
+      "first_observed_winding_c": 26.36297010183477,
+      "first_coolant_c": 28.229592218799503
+    },
+    {
+      "profile_id": 61,
+      "raw_rows": 14516,
+      "aggregated_rows": 1451,
+      "duration_s": 7258.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 87.48611595176205,
+      "first_coolant_c": 90.74607833541695
+    },
+    {
+      "profile_id": 76,
+      "raw_rows": 22188,
+      "aggregated_rows": 2218,
+      "duration_s": 11094.0,
+      "trailing_rows_discarded": 8,
+      "first_observed_winding_c": 28.046338280521557,
+      "first_coolant_c": 27.991009266664182
+    },
+    {
+      "profile_id": 56,
+      "raw_rows": 33123,
+      "aggregated_rows": 3312,
+      "duration_s": 16561.5,
+      "trailing_rows_discarded": 3,
+      "first_observed_winding_c": 87.14667295009085,
+      "first_coolant_c": 90.72760921861962
+    },
+    {
+      "profile_id": 64,
+      "raw_rows": 6250,
+      "aggregated_rows": 625,
+      "duration_s": 3125.0,
+      "trailing_rows_discarded": 0,
+      "first_observed_winding_c": 32.281291720381155,
+      "first_coolant_c": 29.548426718556087
+    },
+    {
+      "profile_id": 72,
+      "raw_rows": 15301,
+      "aggregated_rows": 1530,
+      "duration_s": 7650.5,
+      "trailing_rows_discarded": 1,
+      "first_observed_winding_c": 32.11317844827864,
+      "first_coolant_c": 30.72116188800481
+    },
+    {
+      "profile_id": 73,
+      "raw_rows": 16786,
+      "aggregated_rows": 1678,
+      "duration_s": 8393.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 24.88944451475207,
+      "first_coolant_c": 26.843445513291048
+    },
+    {
+      "profile_id": 62,
+      "raw_rows": 25600,
+      "aggregated_rows": 2560,
+      "duration_s": 12800.0,
+      "trailing_rows_discarded": 0,
+      "first_observed_winding_c": 23.35128561302901,
+      "first_coolant_c": 24.5455118869096
+    },
+    {
+      "profile_id": 65,
+      "raw_rows": 40094,
+      "aggregated_rows": 4009,
+      "duration_s": 20047.0,
+      "trailing_rows_discarded": 4,
+      "first_observed_winding_c": 25.328268291013806,
+      "first_coolant_c": 24.57226956429559
+    },
+    {
+      "profile_id": 63,
+      "raw_rows": 16668,
+      "aggregated_rows": 1666,
+      "duration_s": 8334.0,
+      "trailing_rows_discarded": 8,
+      "first_observed_winding_c": 27.943351019955116,
+      "first_coolant_c": 28.04574915353341
+    },
+    {
+      "profile_id": 43,
+      "raw_rows": 8443,
+      "aggregated_rows": 844,
+      "duration_s": 4221.5,
+      "trailing_rows_discarded": 3,
+      "first_observed_winding_c": 31.05931507569221,
+      "first_coolant_c": 50.88735029511805
+    },
+    {
+      "profile_id": 47,
+      "raw_rows": 2176,
+      "aggregated_rows": 217,
+      "duration_s": 1088.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 57.52228268943061,
+      "first_coolant_c": 49.77797009890711
+    },
+    {
+      "profile_id": 66,
+      "raw_rows": 36476,
+      "aggregated_rows": 3647,
+      "duration_s": 18238.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 49.30774197660216,
+      "first_coolant_c": 49.91284750627501
+    },
+    {
+      "profile_id": 42,
+      "raw_rows": 16920,
+      "aggregated_rows": 1692,
+      "duration_s": 8460.0,
+      "trailing_rows_discarded": 0,
+      "first_observed_winding_c": 28.844990950398717,
+      "first_coolant_c": 29.6331056007803
+    },
+    {
+      "profile_id": 48,
+      "raw_rows": 21983,
+      "aggregated_rows": 2198,
+      "duration_s": 10991.5,
+      "trailing_rows_discarded": 3,
+      "first_observed_winding_c": 49.82224917887938,
+      "first_coolant_c": 49.80246281135901
+    },
+    {
+      "profile_id": 67,
+      "raw_rows": 11135,
+      "aggregated_rows": 1113,
+      "duration_s": 5567.5,
+      "trailing_rows_discarded": 5,
+      "first_observed_winding_c": 26.379351877030064,
+      "first_coolant_c": 27.5313630811292
+    },
+    {
+      "profile_id": 44,
+      "raw_rows": 26341,
+      "aggregated_rows": 2634,
+      "duration_s": 13170.5,
+      "trailing_rows_discarded": 1,
+      "first_observed_winding_c": 29.416897716906277,
+      "first_coolant_c": 29.64687351520941
+    },
+    {
+      "profile_id": 79,
+      "raw_rows": 31154,
+      "aggregated_rows": 3115,
+      "duration_s": 15577.0,
+      "trailing_rows_discarded": 4,
+      "first_observed_winding_c": 24.92976766484775,
+      "first_coolant_c": 25.88915744090187
+    },
+    {
+      "profile_id": 52,
+      "raw_rows": 3726,
+      "aggregated_rows": 372,
+      "duration_s": 1863.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 53.39332310125764,
+      "first_coolant_c": 78.8049281026751
+    },
+    {
+      "profile_id": 60,
+      "raw_rows": 14543,
+      "aggregated_rows": 1454,
+      "duration_s": 7271.5,
+      "trailing_rows_discarded": 3,
+      "first_observed_winding_c": 38.89503499515642,
+      "first_coolant_c": 39.62820534776019
+    },
+    {
+      "profile_id": 46,
+      "raw_rows": 2180,
+      "aggregated_rows": 218,
+      "duration_s": 1090.0,
+      "trailing_rows_discarded": 0,
+      "first_observed_winding_c": 99.3340518238872,
+      "first_coolant_c": 90.94336342414265
+    },
+    {
+      "profile_id": 58,
+      "raw_rows": 33382,
+      "aggregated_rows": 3338,
+      "duration_s": 16691.0,
+      "trailing_rows_discarded": 2,
+      "first_observed_winding_c": 36.281284289806806,
+      "first_coolant_c": 35.79815822842749
+    },
+    {
+      "profile_id": 78,
+      "raw_rows": 8445,
+      "aggregated_rows": 844,
+      "duration_s": 4222.5,
+      "trailing_rows_discarded": 5,
+      "first_observed_winding_c": 19.1738688124394,
+      "first_coolant_c": 18.821992612050003
+    },
+    {
+      "profile_id": 71,
+      "raw_rows": 14656,
+      "aggregated_rows": 1465,
+      "duration_s": 7328.0,
+      "trailing_rows_discarded": 6,
+      "first_observed_winding_c": 23.687341793505208,
+      "first_coolant_c": 25.16230290285801
+    }
+  ]
+}

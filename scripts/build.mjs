@@ -1,0 +1,17 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const read=n=>fs.readFileSync(path.join(root,n),'utf8');
+const models=Object.fromEntries(['temperature','forecast','anomaly'].map(n=>[n,JSON.parse(read('models/'+n+'.json'))]));
+const html=read('ui/index.html').replace('/*__CSS__*/',read('ui/style.css')).replace('/*__JS__*/',read('ui/app.js'));
+const engine=read('app/engine.js').replaceAll('export ',''),service=read('app/service.js').replace(/^import[^\n]+\n/,'').replaceAll('export ','');
+const memberConfig=fs.existsSync(path.join(root,'config/hosted-members.json'))?'config/hosted-members.json':'config/hosted-members.example.json';
+const hostedMembers=JSON.parse(read(memberConfig));
+const source=engine+'\n'+service+'\nconst handler=createHandler('+JSON.stringify({html,models,bench:JSON.parse(read('models/evidence.json')),hostedMembers})+');\nexport default {fetch:handler};\n';
+fs.mkdirSync(path.join(root,'worker'),{recursive:true});fs.writeFileSync(path.join(root,'worker/index.js'),source);
+fs.rmSync(path.join(root,'dist'),{recursive:true,force:true});fs.mkdirSync(path.join(root,'dist/server'),{recursive:true});fs.mkdirSync(path.join(root,'dist/.openai'),{recursive:true});
+fs.writeFileSync(path.join(root,'dist/server/index.js'),source);const hostingConfig=fs.existsSync(path.join(root,'.openai/hosting.json'))?'.openai/hosting.json':'config/hosting.example.json';
+fs.writeFileSync(path.join(root,'dist/.openai/hosting.json'),read(hostingConfig));
+fs.cpSync(path.join(root,'drizzle'),path.join(root,'dist/.openai/drizzle'),{recursive:true});
+console.log('Built MotoGuard Worker ('+(Buffer.byteLength(source)/1024/1024).toFixed(2)+' MB) and database migrations.');

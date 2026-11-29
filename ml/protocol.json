@@ -1,0 +1,26 @@
+{
+  "seed": 1402026,
+  "forecast_horizon_s": 60,
+  "forecast_candidates": [
+    {
+      "max_iter": 180,
+      "max_leaf_nodes": 15
+    },
+    {
+      "max_iter": 300,
+      "max_leaf_nodes": 15
+    }
+  ],
+  "anomaly_candidates": [
+    {
+      "max_iter": 150,
+      "max_leaf_nodes": 15
+    },
+    {
+      "max_iter": 250,
+      "max_leaf_nodes": 15
+    }
+  ],
+  "normal_false_alarm_target": 0.05,
+  "notes": "Freeze before fitting. Whole-profile/recording partitions; no test-based threshold selection."
+}

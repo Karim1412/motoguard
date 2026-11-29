@@ -1,0 +1,19 @@
+{
+  "seed": 1402026,
+  "target": "stator_winding",
+  "raw_sample_period_s": 0.5,
+  "sample_period_s": 5.0,
+  "warmup_s": 600.0,
+  "train_fraction": 0.60,
+  "validation_fraction": 0.15,
+  "calibration_fraction": 0.10,
+  "band_nominal_coverage": 0.90,
+  "thermal_tau_candidates_s": [60, 120, 240, 480, 900, 1800],
+  "ridge_alphas": [1.0, 100.0],
+  "boosting_candidates": [
+    {"max_iter": 250, "max_leaf_nodes": 15},
+    {"max_iter": 400, "max_leaf_nodes": 31}
+  ],
+  "selection_metric": "macro_profile_mae_after_warmup",
+  "notes": "Freeze before evaluation. No numeric profile ID is used as a feature. Warmup handles unknown pre-recording thermal history; all-time errors are also reported."
+}

@@ -1,0 +1,176 @@
+{
+  "model_id": "mg-pmsm-v2-b7e9b1ed5d5b",
+  "selected_model": "hybrid",
+  "source": "paderborn_measured",
+  "dataset_sha256": "78f3d150f0f2ad9c5dc7ff24dd12c00d386ad530f48c1589ad24fcd88867d3ad",
+  "target": "stator_winding",
+  "test_profile_ids": [
+    9,
+    10,
+    12,
+    26,
+    29,
+    30,
+    47,
+    54,
+    57,
+    59,
+    64,
+    71
+  ],
+  "test_profiles": 12,
+  "test_rows": 17513,
+  "post_warmup_rows": 16085,
+  "total_test_hours": 24.323611111111113,
+  "warmup_s": 600.0,
+  "input_envelope_fraction_post_warmup": 0.9988187752564501,
+  "band_nominal_coverage": 0.9,
+  "models": {
+    "coolant_baseline": {
+      "post_warmup": {
+        "mae_c": 33.34708541961393,
+        "rmse_c": 43.25150559110384,
+        "p95_absolute_error_c": 101.71574565887451,
+        "max_absolute_error_c": 119.57657623291016
+      },
+      "all_time": {
+        "mae_c": 33.22495483267932,
+        "rmse_c": 43.19414526311032,
+        "p95_absolute_error_c": 101.69334651947021,
+        "max_absolute_error_c": 120.97390232086181
+      },
+      "startup": {
+        "mae_c": 31.849275217242884,
+        "rmse_c": 42.54269667104913,
+        "p95_absolute_error_c": 99.67715035438538,
+        "max_absolute_error_c": 120.97390232086181
+      },
+      "macro_profile_mae_c": 33.514386673146895,
+      "best_profile_mae_c": 19.50034319754176,
+      "worst_profile_mae_c": 62.574977925059564,
+      "worst_profile_id": 26,
+      "band_point_coverage": 0.8992850481815355,
+      "band_macro_profile_coverage": 0.9184402774661935,
+      "band_width_c": 89.9315499117156,
+      "validation_macro_mae_c": 29.27033820933132
+    },
+    "thermal_reference": {
+      "post_warmup": {
+        "mae_c": 2.844060172096312,
+        "rmse_c": 3.604565925855903,
+        "p95_absolute_error_c": 7.23963012055003,
+        "max_absolute_error_c": 15.264335912677339
+      },
+      "all_time": {
+        "mae_c": 2.8539445408105926,
+        "rmse_c": 3.6520853232496604,
+        "p95_absolute_error_c": 7.455837462027022,
+        "max_absolute_error_c": 15.264335912677339
+      },
+      "startup": {
+        "mae_c": 2.9652821253828616,
+        "rmse_c": 4.149929318248369,
+        "p95_absolute_error_c": 10.42724394343282,
+        "max_absolute_error_c": 13.216666029773535
+      },
+      "macro_profile_mae_c": 2.724862885337148,
+      "best_profile_mae_c": 1.697737944548863,
+      "worst_profile_mae_c": 4.246725794376215,
+      "worst_profile_id": 26,
+      "band_point_coverage": 0.7937830276655269,
+      "band_macro_profile_coverage": 0.8204510851035258,
+      "band_width_c": 10.520093782235717,
+      "validation_macro_mae_c": 2.6413520510122366
+    },
+    "ridge": {
+      "post_warmup": {
+        "mae_c": 1.9410926473974417,
+        "rmse_c": 2.4534386789263793,
+        "p95_absolute_error_c": 4.9235180686755635,
+        "max_absolute_error_c": 12.859970335244867
+      },
+      "all_time": {
+        "mae_c": 2.475104547922123,
+        "rmse_c": 4.1889176014004414,
+        "p95_absolute_error_c": 6.66013169914375,
+        "max_absolute_error_c": 59.56351900718541
+      },
+      "startup": {
+        "mae_c": 8.490217587095445,
+        "rmse_c": 12.140624468015474,
+        "p95_absolute_error_c": 27.744764960779627,
+        "max_absolute_error_c": 59.56351900718541
+      },
+      "macro_profile_mae_c": 2.0631977746026755,
+      "best_profile_mae_c": 1.2313422636648075,
+      "worst_profile_mae_c": 2.8046052681583773,
+      "worst_profile_id": 59,
+      "band_point_coverage": 0.8959278831209201,
+      "band_macro_profile_coverage": 0.8940131031903337,
+      "band_width_c": 8.229823262696893,
+      "validation_macro_mae_c": 2.1357850451756115
+    },
+    "hist_gradient_boosting": {
+      "post_warmup": {
+        "mae_c": 3.5465504087886193,
+        "rmse_c": 4.513618881496375,
+        "p95_absolute_error_c": 8.132218366703007,
+        "max_absolute_error_c": 21.269621033209916
+      },
+      "all_time": {
+        "mae_c": 3.8666687489682117,
+        "rmse_c": 5.166187857160772,
+        "p95_absolute_error_c": 9.188421503414103,
+        "max_absolute_error_c": 53.57717070279008
+      },
+      "startup": {
+        "mae_c": 7.472483526131204,
+        "rmse_c": 9.891476602923252,
+        "p95_absolute_error_c": 18.487435719406854,
+        "max_absolute_error_c": 53.57717070279008
+      },
+      "macro_profile_mae_c": 3.229756252000923,
+      "best_profile_mae_c": 1.31071067326801,
+      "worst_profile_mae_c": 5.322204622392969,
+      "worst_profile_id": 30,
+      "band_point_coverage": 0.8685110351258937,
+      "band_macro_profile_coverage": 0.89990088286718,
+      "band_width_c": 12.878239686701592,
+      "validation_macro_mae_c": 2.2466549907917184
+    },
+    "hybrid": {
+      "post_warmup": {
+        "mae_c": 1.2150238173038999,
+        "rmse_c": 1.667308045295345,
+        "p95_absolute_error_c": 3.1718549747813567,
+        "max_absolute_error_c": 10.604823994722523
+      },
+      "all_time": {
+        "mae_c": 1.3014227829692397,
+        "rmse_c": 1.863136351290458,
+        "p95_absolute_error_c": 3.6323283298566786,
+        "max_absolute_error_c": 11.486337922905378
+      },
+      "startup": {
+        "mae_c": 2.2746212162514468,
+        "rmse_c": 3.355409159526425,
+        "p95_absolute_error_c": 7.776634709613077,
+        "max_absolute_error_c": 11.486337922905378
+      },
+      "macro_profile_mae_c": 1.437160665266898,
+      "best_profile_mae_c": 0.6391957631277752,
+      "worst_profile_mae_c": 4.756228909997947,
+      "worst_profile_id": 47,
+      "band_point_coverage": 0.9118433322971713,
+      "band_macro_profile_coverage": 0.8585928178351138,
+      "band_width_c": 5.6888400512068085,
+      "validation_macro_mae_c": 1.542571650515223
+    }
+  },
+  "limits": [
+    "Single PMSM test bench; not the MotoGuard analog or industrial motor.",
+    "Current completed-window temperature estimation, not future forecasting.",
+    "No labelled cooling faults: no fault recall or warning lead-time claim.",
+    "Band is an empirical calibration residual band, not a guaranteed probability interval."
+  ]
+}

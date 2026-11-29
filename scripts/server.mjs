@@ -1,0 +1,27 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {fileURLToPath} from 'node:url';
+import {createHandler} from '../app/service.js';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const data=process.env.MOTOGUARD_DATA||path.join(root,'runtime');fs.mkdirSync(data,{recursive:true});
+const DEMO=process.argv.includes('--demo');
+const sqlite=new DatabaseSync(DEMO?':memory:':path.join(data,'motoguard.sqlite'));sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
+for(const file of fs.readdirSync(path.join(root,'drizzle')).filter(f=>f.endsWith('.sql')).sort())sqlite.exec(fs.readFileSync(path.join(root,'drizzle',file),'utf8').replaceAll('--> statement-breakpoint',''));
+function prepared(sql,args=[]){return {bind(...v){return prepared(sql,v);},async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {results:sqlite.prepare(sql).all(...args)};},async run(){const r=sqlite.prepare(sql).run(...args);return {meta:{changes:Number(r.changes)}};}};}
+const DB={prepare:prepared};
+const read=name=>JSON.parse(fs.readFileSync(path.join(root,'models',name),'utf8'));
+const models={temperature:read('temperature.json'),forecast:read('forecast.json'),anomaly:read('anomaly.json')};
+const bench=read('evidence.json');
+const ui=()=>fs.readFileSync(path.join(root,'ui/index.html'),'utf8').replace('/*__CSS__*/',fs.readFileSync(path.join(root,'ui/style.css'),'utf8')).replace('/*__JS__*/',fs.readFileSync(path.join(root,'ui/app.js'),'utf8'));
+const attempts=new Map();
+const server=http.createServer(async(req,res)=>{try{
+ if(req.url.startsWith('/api/auth/login')||req.url.startsWith('/api/auth/setup')){const key=req.socket.remoteAddress;let a=attempts.get(key)||{n:0,t:Date.now()};if(Date.now()-a.t>900000)a={n:0,t:Date.now()};a.n++;attempts.set(key,a);if(a.n>40){res.writeHead(429,{'content-type':'application/json'});res.end(JSON.stringify({error:'Too many login attempts. Try again in 15 minutes.'}));return;}}
+ let chunks=[],size=0;for await(const chunk of req){size+=chunk.length;if(size>260000){res.writeHead(413);res.end();return;}chunks.push(chunk);}
+ const headers=new Headers();for(const [k,v]of Object.entries(req.headers)){if(k.startsWith('oai-'))continue;if(v)headers.set(k,Array.isArray(v)?v.join(','):v);}
+ const request=new Request('http://'+(req.headers.host||'localhost')+req.url,{method:req.method,headers,body:['GET','HEAD'].includes(req.method)?undefined:Buffer.concat(chunks)});
+ const response=await createHandler({html:ui(),models,bench})(request,{DB,LOCAL_MODE:true,DEMO});res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
+ }catch(error){res.writeHead(500,{'content-type':'application/json'});res.end(JSON.stringify({error:'Server error'}));console.error(error.message);}});
+const arg=k=>process.argv.includes(k)?process.argv[process.argv.indexOf(k)+1]:undefined;
+const port=Number(process.env.PORT||arg('--port')||3000),host=process.env.HOST||arg('--host')||(process.argv.includes('--dev')?'0.0.0.0':'127.0.0.1');server.listen(port,host,()=>console.log(`MotoGuard ready at http://${host}:${server.address().port}. ${DEMO?'Temporary demonstration; data resets on restart.':'Create the first administrator in the browser.'}`));

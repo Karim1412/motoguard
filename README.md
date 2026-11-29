@@ -1,0 +1,70 @@
+# MotoGuard · Team platform
+
+Phase-2 software prototype for TA3NIGA / TSYP 14. English is the default; French navigation and operating controls are available from the language selector. Technical evidence and user-written content retain their original language.
+
+## Push to GitHub
+
+See [GITHUB_SETUP.md](GITHUB_SETUP.md) for the first push and team collaboration. The package includes source, trained artifacts and evaluation records; large raw datasets are downloaded separately.
+
+## Start
+
+Install **Node.js 24 or later** from https://nodejs.org/. No npm dependencies, API keys, Python, or hardware are required to run the platform.
+
+**Windows:** extract the ZIP, double-click `start.bat`, open **http://127.0.0.1:3000**, and create your administrator. Keep the terminal open.
+
+**Terminal:** `npm start`. For a temporary password-free demonstration use `npm run demo` or `start-demo.bat`. Demo records live in memory and disappear when the server stops; they are separate from the authenticated workspace.
+
+**Docker:** `docker compose up --build -d`, then open the same address. The volume retains records. Docker configuration is included; the release was tested with Node directly, not a Docker daemon.
+
+## Included
+
+| Area | Working behavior |
+| --- | --- |
+| Operations | Four simulated assets, sensor readings, status, alerts, search, filters, CSV export |
+| Temperature AI | Trained healthy winding-temperature estimator and new 60-second forecast; inference API and measured-data replays |
+| Anomaly AI | Trained SKAB classifier, causal features, held-out metrics and Isolation Forest baseline |
+| Sensor integrity | Missing, range, timestamp, temperature-spike and frozen-temperature checks; LIMITED suppresses health |
+| Health / maintenance | Explained condition index, inspection recommendations, assigned tasks, comments, status and activity |
+| Digital twin | Ten-minute thermal projection saved before intervention, simulated action and subsequent recovery comparison |
+| Power events | Sag, outage and restoration journal; manual restart inspection advice |
+| Team | Durable shared records, role enforcement, conflict detection, English/French controls |
+
+The fleet uses a **12 V surface-temperature simulation**. The measured PMSM winding model and SKAB pump classifier have separate profiles; they are not mapped onto incompatible conveyor signals.
+
+## Actual measured results
+
+| Model | Held-out result |
+| --- | --- |
+| Healthy winding temperature | **1.22°C MAE** after 10-minute initialization; **1.30°C** including startup; 12 test profiles |
+| 60-second forecast | **1.80°C MAE** versus **2.52°C** persistence; 15,941 eligible windows |
+| SKAB anomaly detector | **85.86% F1**, **97.28% precision**, **76.84% recall**, **1.25% normal-point false-positive rate** |
+| Sensor checks | 377 measured temperature samples audited; 288/288 injected corruption checks detected |
+
+Sensor corruption is not physical sensor-failure accuracy. Health and recommendations are transparent policies, not calibrated failure probabilities. Cooling intervention effects remain simulated. There is no automatic restart or actuator command.
+
+## Team use
+
+The standalone project starts with no predefined members. Create your administrator in the browser on first local startup. A separately hosted Site uses its own sign-in and access policy; configure its authorized users separately from application roles.
+
+Locally, create the first administrator, then add accounts on the Team screen. Teammates must use the same running server; separate local copies do not synchronize. Admins manage roles; engineers/technicians operate and maintain tasks; viewers read only. A conflicting edit is rejected instead of overwriting another teammate's changes. Password recovery is available through `node scripts/reset-password.mjs EMAIL` on the server console. There is no self-service password-change page yet.
+
+Simulation advances only while an editor has the running workspace open. It is not an unattended background process. One simulated minute advances per tick; manual advance is also available.
+
+## Source and verification
+
+- `app/`: simulation, quality, models and API
+- `ui/`: interface and charts
+- `models/`: trained numeric trees, exact metrics and measured replays
+- `ml/`: Python training code and original trained artifacts
+- `data/`: frozen source manifest and attributed audit trace
+- `research/`: original teammate notebook, retained for comparison
+- `tests/`: numerical, domain, API and actual HTTP persistence checks
+- `docs/`: validation, training, API, hardware handoff and jury guide
+
+Run `npm test` and `npm run validate:sensors`. Python training is optional; see [TRAINING.md](docs/TRAINING.md). Large raw datasets are downloaded separately; trained models are included.
+
+Runtime has no third-party JavaScript packages. Local records use SQLite; hosting uses a Worker and D1. `config/hosted-members.example.json` is an empty template. Local startup uses your own accounts. For a separate Worker deployment, copy the template to the ignored `config/hosted-members.json` and configure your own administrator; add your own hosting project configuration. No previous deployment identity or member emails are included.
+
+For local backup, stop the server and copy the entire `runtime` directory. Do not publish it or commit it. For shared network hosting, configure HTTPS and restrict access to your team; local startup binds loopback by default.
+
+Read [VALIDATION.md](docs/VALIDATION.md) for weak test recordings and evidence limits, and [DEMO_GUIDE.md](docs/DEMO_GUIDE.md) for the jury presentation.

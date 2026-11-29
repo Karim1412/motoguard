@@ -1,0 +1,363 @@
+{
+  "format_version": 2,
+  "profile": "pmsm_public_winding_v1",
+  "target": "stator_winding",
+  "source": "paderborn_measured",
+  "selected_model": "hybrid",
+  "config": {
+    "seed": 1402026,
+    "target": "stator_winding",
+    "raw_sample_period_s": 0.5,
+    "sample_period_s": 5.0,
+    "warmup_s": 600.0,
+    "train_fraction": 0.6,
+    "validation_fraction": 0.15,
+    "calibration_fraction": 0.1,
+    "band_nominal_coverage": 0.9,
+    "thermal_tau_candidates_s": [
+      60,
+      120,
+      240,
+      480,
+      900,
+      1800
+    ],
+    "ridge_alphas": [
+      1.0,
+      100.0
+    ],
+    "boosting_candidates": [
+      {
+        "max_iter": 250,
+        "max_leaf_nodes": 15
+      },
+      {
+        "max_iter": 400,
+        "max_leaf_nodes": 31
+      }
+    ],
+    "selection_metric": "macro_profile_mae_after_warmup",
+    "notes": "Freeze before evaluation. No numeric profile ID is used as a feature. Warmup handles unknown pre-recording thermal history; all-time errors are also reported."
+  },
+  "thermal": {
+    "tau_s": 240.0,
+    "coefficients": [
+      0.3285224562483214,
+      0.18487749807131612,
+      10.67839688165958,
+      5.636970107373771e-14,
+      20.343775727543065,
+      12.362133618032939
+    ],
+    "validation_macro_mae_c": 2.6413520510122366
+  },
+  "feature_names": [
+    "ambient",
+    "coolant",
+    "u_d",
+    "u_q",
+    "motor_speed",
+    "i_d",
+    "i_q",
+    "current_magnitude_a",
+    "voltage_magnitude_v",
+    "abs_speed_rpm",
+    "current_squared_a2",
+    "dq_power_product",
+    "abs_dq_power_product",
+    "current_squared_a2_ewma_30s",
+    "abs_speed_rpm_ewma_30s",
+    "abs_dq_power_product_ewma_30s",
+    "coolant_ewma_30s",
+    "ambient_ewma_30s",
+    "current_squared_a2_ewma_120s",
+    "abs_speed_rpm_ewma_120s",
+    "abs_dq_power_product_ewma_120s",
+    "coolant_ewma_120s",
+    "ambient_ewma_120s",
+    "current_squared_a2_ewma_600s",
+    "abs_speed_rpm_ewma_600s",
+    "abs_dq_power_product_ewma_600s",
+    "coolant_ewma_600s",
+    "ambient_ewma_600s",
+    "current_squared_a2_ewma_1800s",
+    "abs_speed_rpm_ewma_1800s",
+    "abs_dq_power_product_ewma_1800s",
+    "coolant_ewma_1800s",
+    "ambient_ewma_1800s",
+    "initial_memory_300s",
+    "initial_memory_1800s",
+    "current_change_a",
+    "speed_change_rpm"
+  ],
+  "input_columns": [
+    "ambient",
+    "coolant",
+    "u_d",
+    "u_q",
+    "motor_speed",
+    "i_d",
+    "i_q"
+  ],
+  "splits": {
+    "train": [
+      2,
+      5,
+      8,
+      11,
+      13,
+      14,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      23,
+      24,
+      31,
+      32,
+      36,
+      42,
+      43,
+      44,
+      45,
+      48,
+      49,
+      50,
+      51,
+      52,
+      55,
+      56,
+      58,
+      60,
+      62,
+      63,
+      66,
+      68,
+      70,
+      72,
+      73,
+      75,
+      76,
+      78,
+      79
+    ],
+    "validation": [
+      3,
+      6,
+      7,
+      15,
+      46,
+      53,
+      61,
+      65,
+      67,
+      69
+    ],
+    "calibration": [
+      4,
+      27,
+      41,
+      74,
+      80,
+      81
+    ],
+    "test": [
+      9,
+      10,
+      12,
+      26,
+      29,
+      30,
+      47,
+      54,
+      57,
+      59,
+      64,
+      71
+    ]
+  },
+  "dataset_sha256": "78f3d150f0f2ad9c5dc7ff24dd12c00d386ad530f48c1589ad24fcd88867d3ad",
+  "dataset_url": "https://www.kaggle.com/datasets/wkirgsn/electric-motor-temperature",
+  "validation_scores": {
+    "coolant_baseline": 29.27033820933132,
+    "thermal_reference": 2.6413520510122366,
+    "ridge": 2.1357850451756115,
+    "hist_gradient_boosting": 2.2466549907917184,
+    "hybrid": 1.542571650515223
+  },
+  "selection_candidates": [
+    {
+      "family": "ridge",
+      "alpha": 1.0,
+      "validation_macro_mae_c": 2.1357850451756115
+    },
+    {
+      "family": "ridge",
+      "alpha": 100.0,
+      "validation_macro_mae_c": 2.1585881598958063
+    },
+    {
+      "family": "hist_gradient_boosting",
+      "max_iter": 250,
+      "max_leaf_nodes": 15,
+      "validation_macro_mae_c": 2.5920326632798245
+    },
+    {
+      "family": "hist_gradient_boosting",
+      "max_iter": 400,
+      "max_leaf_nodes": 31,
+      "validation_macro_mae_c": 2.2466549907917184
+    },
+    {
+      "family": "hybrid",
+      "max_iter": 250,
+      "max_leaf_nodes": 15,
+      "validation_macro_mae_c": 1.5548226048901275
+    },
+    {
+      "family": "hybrid",
+      "max_iter": 400,
+      "max_leaf_nodes": 31,
+      "validation_macro_mae_c": 1.542571650515223
+    }
+  ],
+  "thermal_candidates": [
+    {
+      "tau_s": 60.0,
+      "coefficients": [
+        6.675522935804345,
+        0.26374732280502206,
+        8.358252392148703,
+        1.1542302614107511e-14,
+        19.854522646508116,
+        11.67032597001407
+      ],
+      "validation_macro_mae_c": 6.198720154565576
+    },
+    {
+      "tau_s": 120.0,
+      "coefficients": [
+        3.649763770145163,
+        0.22818795904990935,
+        9.510765676621595,
+        2.284133186004943e-14,
+        20.238688506799072,
+        11.800025236450614
+      ],
+      "validation_macro_mae_c": 4.028211361613273
+    },
+    {
+      "tau_s": 240.0,
+      "coefficients": [
+        0.3285224562483214,
+        0.18487749807131612,
+        10.67839688165958,
+        5.636970107373771e-14,
+        20.343775727543065,
+        12.362133618032939
+      ],
+      "validation_macro_mae_c": 2.6413520510122366
+    },
+    {
+      "tau_s": 480.0,
+      "coefficients": [
+        -3.2059037816240568,
+        0.13989786506519197,
+        11.746342576354396,
+        3.96397240406992e-13,
+        20.061729357187602,
+        14.615284165870992
+      ],
+      "validation_macro_mae_c": 3.8929042108862126
+    },
+    {
+      "tau_s": 900.0,
+      "coefficients": [
+        -7.173965501149263,
+        0.09119849727470707,
+        12.746974479302413,
+        2.158295832772059e-11,
+        19.211837099101515,
+        19.72471256593858
+      ],
+      "validation_macro_mae_c": 6.605084283434509
+    },
+    {
+      "tau_s": 1800.0,
+      "coefficients": [
+        -13.930696505590923,
+        5.704414855012632e-07,
+        14.36951421082623,
+        7.349612727919341e-14,
+        17.53878180537456,
+        31.10451444657397
+      ],
+      "validation_macro_mae_c": 11.206738198238082
+    }
+  ],
+  "created_utc": "2026-11-29T21:49:23.277549+00:00",
+  "versions": {
+    "python": "3.12.14",
+    "numpy": "2.3.5",
+    "sklearn": "1.8.0",
+    "scipy": "1.17.0",
+    "joblib": "1.5.3"
+  },
+  "bands": {
+    "coolant_baseline": [
+      -5.597610160457492,
+      84.33393975125811
+    ],
+    "thermal_reference": [
+      -4.126848073539441,
+      6.393245708696276
+    ],
+    "ridge": [
+      -3.347058240955204,
+      4.882765021741689
+    ],
+    "hist_gradient_boosting": [
+      -6.609835747098103,
+      6.268403939603489
+    ],
+    "hybrid": [
+      -2.2428383791356574,
+      3.446001672071151
+    ]
+  },
+  "input_envelope": {
+    "ambient": [
+      17.328846089490696,
+      31.019251009753376
+    ],
+    "coolant": [
+      10.280492065800813,
+      97.69840641475476
+    ],
+    "u_d": [
+      -144.33627684937161,
+      143.83993578504604
+    ],
+    "u_q": [
+      -15.561961521739088,
+      139.07433261710662
+    ],
+    "motor_speed": [
+      -393.9760359333656,
+      6304.42844869772
+    ],
+    "i_d": [
+      -276.3615396370129,
+      13.162661984423439
+    ],
+    "i_q": [
+      -321.4023190858345,
+      331.37911927985
+    ]
+  },
+  "implementation_sha256": "7c01a8cf02366773f25a006886a67ccb26bfcfc29b5accbaae49895cb322d8d1",
+  "model_id": "mg-pmsm-v2-b7e9b1ed5d5b",
+  "model_sha256": "12f564b40d11cacfd9c01fe6c46594fc89404ea690c143e76784dc77e87026db"
+}

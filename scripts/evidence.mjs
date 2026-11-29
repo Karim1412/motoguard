@@ -1,0 +1,4 @@
+import fs from 'node:fs';
+const root=new URL('../models/',import.meta.url),read=n=>JSON.parse(fs.readFileSync(new URL(n+'.json',root)));
+const evidence={version:'1.0.0',evaluated_at:'2026-11-30',temperature:read('temperature_metrics'),forecast:read('forecast_metrics'),anomaly:read('anomaly_metrics'),forecast_replay:read('forecast_replay'),anomaly_replay:read('anomaly_replay'),sensor_validation:read('sensor_validation'),sources:[{name:'Paderborn motor-temperature dataset',url:'https://www.kaggle.com/datasets/wkirgsn/electric-motor-temperature'},{name:'SKAB benchmark',url:'https://github.com/waico/SKAB'},{name:'DC motor measured trace',url:'https://zenodo.org/records/4314249'},{name:'Eclipse Ditto',url:'https://github.com/eclipse-ditto/ditto'},{name:'OpenRemote',url:'https://github.com/openremote/openremote'}]};
+fs.writeFileSync(new URL('evidence.json',root),JSON.stringify(evidence));

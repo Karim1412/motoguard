@@ -1,0 +1,30 @@
+{
+  "source": "https://zenodo.org/records/4314249",
+  "file_sha256": "860f138e6e86237c811f3933bfb4697aca11716d88d35f60ac8f40252854f958",
+  "scope": "Measured temperature and current only; other channels are not validated by this audit",
+  "unmodified_samples": 377,
+  "unmodified_flagged": 0,
+  "unmodified_findings": [],
+  "corruption_cases": 288,
+  "corruption_detected": 288,
+  "by_type": {
+    "missing": {
+      "cases": 72,
+      "detected": 72
+    },
+    "range": {
+      "cases": 72,
+      "detected": 72
+    },
+    "spike": {
+      "cases": 72,
+      "detected": 72
+    },
+    "stuck": {
+      "cases": 72,
+      "detected": 72
+    }
+  },
+  "limits": "Corruption is injected, not a labelled physical fault. Unmodified traces are not certified fault-free. No sensor-fault accuracy, recall or false-positive rate is inferred.",
+  "summary": "Audited 377 measured temperature samples; 0 flagged. 288/288 injected corruption checks detected. Physical sensor-fault recall remains unmeasured."
+}
