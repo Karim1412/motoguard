@@ -22,7 +22,7 @@ Install **Node.js 24 or later** from https://nodejs.org/. Run `npm ci` once to i
 | Health / maintenance | Explained condition index, inspection recommendations, assigned tasks, comments, status and activity |
 | Digital twin | Ten-minute thermal projection saved before intervention, simulated action and subsequent recovery comparison |
 | Power events | Sag, outage and restoration journal; manual restart inspection advice |
-| Assistant | LangChain + Groq RAG, cited sources, private conversations, shared knowledge and simulated motor context |
+| Assistant | Conversational LangChain + Groq support, concise advice, cited platform facts, general explanations, private history and simulated motor context |
 | Team | Durable shared records, role enforcement, conflict detection, English/French controls |
 
 The fleet uses a **12 V surface-temperature simulation**. The measured PMSM winding model and SKAB pump classifier have separate profiles; they are not mapped onto incompatible conveyor signals.

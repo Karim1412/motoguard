@@ -17,5 +17,6 @@ data/raw/
 .env.*
 !.env.example
 
+# Deployment identity and private account bootstrap
 .openai/hosting.json
 config/hosted-members.json

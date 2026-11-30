@@ -1,8 +1,8 @@
 {
-  "evaluated_at": "2026-11-30T00:27:19.451Z",
+  "evaluated_at": "2026-11-30T01:12:43.956Z",
   "scope": "Small hand-authored retrieval smoke set, not a model-answer or industrial-accuracy benchmark.",
   "documents": 25,
-  "chunks": 55,
+  "chunks": 59,
   "queries": 20,
   "top5_hits": 20,
   "top5_hit_rate": 1,
@@ -225,8 +225,8 @@
       "retrieved": [
         "mg-assistant",
         "mg-assistant",
-        "mg-validation",
         "mg-api",
+        "mg-validation",
         "mg-api"
       ],
       "hit": true

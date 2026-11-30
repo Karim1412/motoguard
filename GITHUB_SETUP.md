@@ -48,3 +48,7 @@ Give collaborators access through GitHub repository settings. Use feature branch
 Preserve the data provenance, attribution and license notices under `docs/`. Keep runtime records, secrets, private hosting configuration and raw bulk datasets out of Git; `.gitignore` covers them. The included artifacts fit ordinary Git files. Raw datasets have download and hash-verification instructions.
 
 See `docs/TRAINING.md`, `docs/VALIDATION.md` and `docs/HARDWARE_HANDOFF.md` for evaluation and physical commissioning details.
+
+## Conversational assistant update
+
+The assistant now supports concise technician-style replies, general questions, grounded platform answers, natural follow-ups and saved motor context. Configure Groq to enable generated conversation. The connection is not bundled in this ZIP. Use `docs/ASSISTANT_ACCEPTANCE.md` to review live answer quality after setup; offline tests do not establish model accuracy.

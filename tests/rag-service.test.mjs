@@ -36,7 +36,7 @@ test('Assistant authenticates every route; only engineers/admins can change shar
 });
 test('Chat ownership blocks reading, continuing and deleting another account conversation',async()=>{
  const f=fixture();try{
-  const reply=await f.call('/api/assistant/chat','POST',{question:'Why is MG-02 currently in alert?',include_workspace:true,motor_id:'MG-02'});assert.equal(reply.status,200);assert.equal(reply.data.mode,'retrieval_only');assert.ok(reply.data.sources.some(s=>s.kind==='workspace'));assert.match(reply.data.answer,/SIMULATED/);
+  const reply=await f.call('/api/assistant/chat','POST',{question:'Why is MG-02 currently in alert?',include_workspace:true,motor_id:'MG-02'});assert.equal(reply.status,200);assert.equal(reply.data.mode,'retrieval_only');assert.ok(reply.data.sources.some(s=>s.kind==='workspace'));assert.match(reply.data.answer,/simulated/);
   const id=reply.data.conversation_id;
   assert.equal((await f.call('/api/assistant/conversations/'+id,'GET',undefined,'viewer')).status,404);
   assert.equal((await f.call('/api/assistant/conversations/'+id,'DELETE',undefined,'viewer')).status,404);
@@ -55,5 +55,26 @@ test('Assistant rejects oversized questions, limits requests and leaves fleet st
   for(let i=0;i<20;i++)assert.equal((await f.call('/api/assistant/chat','POST',{question:'What causes motor overheating?',scope:'industry'})).status,200);
   assert.equal((await f.call('/api/assistant/chat','POST',{question:'What causes motor overheating?'})).status,429);
   const after=(await f.call('/api/snapshot')).data.fleet;assert.deepEqual(after,initial);
+ }finally{f.db.close();}
+});
+
+test('Two-character greetings work and conversation settings survive reopening',async()=>{
+ const f=fixture();try{
+  const greeting=await f.call('/api/assistant/chat','POST',{question:'Hi',motor_id:'MG-02',detail:'detailed',include_workspace:true});
+  assert.equal(greeting.status,200);assert.equal(greeting.data.mode,'conversation');assert.match(greeting.data.answer,/AI assistant/);
+  const stored=await f.call('/api/assistant/conversations/'+greeting.data.conversation_id);
+  assert.deepEqual(stored.data.context,{scope:'all',detail:'detailed',motor_id:'MG-02',include_workspace:true});
+  assert.equal(stored.data.messages[1].basis,'conversation');
+  assert.equal((await f.call('/api/assistant/chat','POST',{question:'Hi',detail:'unsupported'})).status,400);
+ }finally{f.db.close();}
+});
+
+test('Explicit motor selection in a question wins, and workspace opt-out is respected',async()=>{
+ const f=fixture();try{
+  const reply=await f.call('/api/assistant/chat','POST',{question:'What is MG-04 current status?',motor_id:'MG-02',include_workspace:true});
+  assert.equal(reply.status,200);assert.equal(reply.data.context.motor_id,'MG-04');
+  const snapshot=reply.data.sources.find(s=>s.kind==='workspace');assert.ok(snapshot);assert.match(snapshot.title,/MG-04/);assert.ok(!snapshot.excerpt.includes('MG-02'));
+  const noState=await f.call('/api/assistant/chat','POST',{question:'What is MG-04 current status?',motor_id:'MG-04',include_workspace:false});
+  assert.ok(noState.data.sources.every(s=>s.kind!=='workspace'));
  }finally{f.db.close();}
 });

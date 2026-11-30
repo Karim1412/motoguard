@@ -1,5 +1,5 @@
 import {newMotor,advanceMotor,simulateTwin,pmsmStep,scoreTree,SCENARIOS} from './engine.js';
-import {chunkDocument,answerQuestion,runtimeStatus,workspaceDocument,safeSourceUrl} from './rag.js';
+import {chunkDocument,answerQuestion,runtimeStatus,workspaceDocument,safeSourceUrl,conversationQuery} from './rag.js';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 const uuid=()=>crypto.randomUUID();
 const now=()=>Date.now();
@@ -84,13 +84,14 @@ export function createHandler({html,models,bench,hostedMembers=[],knowledge=[],r
    }
    if(path.match(/^\/api\/assistant\/conversations\/[^/]+$/)){
     const id=path.split('/').at(-1),chat=await record(db,id);if(!chat||!id.startsWith('chat-')||chat.owner_id!==user.id)throw problem('Conversation not found',404);
-    if(request.method==='GET')return json({id:chat.id,title:chat.title,messages:chat.messages});
+    if(request.method==='GET')return json({id:chat.id,title:chat.title,messages:chat.messages,context:chat.context||null});
     if(request.method==='DELETE'){await db.prepare("DELETE FROM records WHERE id=? AND kind='assistant_chat'").bind(id).run();return json({ok:true});}
    }
    if(path==='/api/assistant/chat'&&request.method==='POST'){
     const question=typeof body.question==='string'?body.question.trim():'';
-    if(question.length<3||question.length>1500)throw problem('Use a question between 3 and 1,500 characters.');
+    if(question.length<2||question.length>1500)throw problem('Use a question between 2 and 1,500 characters.');
     if(!['all','platform','industry'].includes(body.scope||'all'))throw problem('Unknown knowledge scope');
+    if(!['brief','detailed'].includes(body.detail||'brief'))throw problem('Unknown response style');
     let chat=body.conversation_id?await record(db,text(body.conversation_id)):null;
     if(body.conversation_id&&(!chat||!String(body.conversation_id).startsWith('chat-')||chat.owner_id!==user.id))throw problem('Conversation not found',404);
     if(chat&&body.revision!==undefined&&body.revision!==chat.messages.length)throw problem('This conversation changed. Reload it before sending.',409);
@@ -98,18 +99,21 @@ export function createHandler({html,models,bench,hostedMembers=[],knowledge=[],r
     const limit=await db.prepare('INSERT INTO assistant_limits(member_id,bucket,hits) VALUES(?,?,1) ON CONFLICT(member_id,bucket) DO UPDATE SET hits=hits+1 WHERE hits<20').bind(user.id,bucket).run();
     if(!limit.meta?.changes)throw problem('Chat limit reached: 20 questions per 15 minutes. Please try again later.',429);
     await db.prepare('DELETE FROM assistant_limits WHERE bucket<?').bind(bucket-1).run();
-    const fleet=await initialize(db),motorId=text(body.motor_id,80);
-    if(motorId&&!fleet.motors.some(m=>m.id===motorId))throw problem('Unknown motor');
+    const fleet=await initialize(db),selectedMotor=text(body.motor_id,80);
+    if(selectedMotor&&!fleet.motors.some(m=>m.id===selectedMotor))throw problem('Unknown motor');
     const history=(chat?.messages||[]).map(m=>({role:m.role,content:m.content}));
-    const currentQuestion=question+' '+history.filter(m=>m.role==='user').slice(-1).map(m=>m.content).join(' ');
-    const wantsState=body.include_workspace===true&&body.scope!=='industry'&&(motorId||body.scope==='platform'||/\b(mg-0\d|current|currently|today|now|fleet|workspace|reading|readings|alert|alerts|task|tasks|actuel|actuellement|mesures|alerte|alertes|parc|taches|maintenant)\b/i.test(currentQuestion));
+    const currentQuestion=conversationQuery(question,history);
+    const mentioned=[...new Set(question.match(/\bMG-\d+\b/ig)||[])].map(id=>id.toUpperCase()).filter(id=>fleet.motors.some(m=>m.id===id));
+    const motorId=mentioned.length===1?mentioned[0]:mentioned.length>1?'':selectedMotor;
+    const wantsState=body.include_workspace===true&&body.scope!=='industry'&&(motorId||body.scope==='platform'||/\b(mg-\d+|currently|today|now|fleet|workspace|readings?|alerts?|tasks?|actuel|actuellement|mesures|alertes?|parc|taches|maintenant)\b/i.test(currentQuestion));
     const workspace=wantsState?workspaceDocument(fleet,await list(db,'task'),motorId):null;
-    const answer=await answerQuestion({question,history,language:body.language==='fr'?'fr':'en',scope:body.scope||'all',documents:documents.flatMap(d=>d.chunks||[]),workspace,env,modelOverride:ragModel});
+    const answer=await answerQuestion({question,history,language:body.language==='fr'?'fr':'en',scope:body.scope||'all',detail:body.detail||'brief',documents:documents.flatMap(d=>d.chunks||[]),workspace,env,modelOverride:ragModel});
     if(!chat){chat={id:'chat-'+uuid(),owner_id:user.id,title:question.slice(0,70),messages:[],created_at:now()};}
+    chat.context={scope:body.scope||'all',detail:body.detail||'brief',motor_id:motorId,include_workspace:body.include_workspace===true};
     chat.messages.push({role:'user',content:question,created_at:now()},{role:'assistant',content:answer.answer,...answer,created_at:now()});
     chat.messages=chat.messages.slice(-40);chat.updated_at=now();await put(db,chat.id,'assistant_chat',chat,chat._revision);
     await db.prepare("DELETE FROM records WHERE kind='assistant_chat' AND json_extract(body,'$.owner_id')=? AND id NOT IN (SELECT id FROM records WHERE kind='assistant_chat' AND json_extract(body,'$.owner_id')=? ORDER BY updated_at DESC LIMIT 25)").bind(user.id,user.id).run();
-    return json({...answer,conversation_id:chat.id,message_count:chat.messages.length});
+    return json({...answer,conversation_id:chat.id,message_count:chat.messages.length,context:chat.context});
    }
    throw problem('Assistant endpoint not found',404);
   }

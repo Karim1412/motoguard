@@ -42,8 +42,8 @@ The hardware MQTT/LoRa gateway is not connected. These signed-in benchmark endpo
 | GET /api/assistant/documents/{id} | Read a document |
 | DELETE /api/assistant/documents/{id} | Remove a team document from future retrieval |
 | GET /api/assistant/conversations | Current user's latest conversations |
-| GET /api/assistant/conversations/{id} | Current user's conversation messages |
+| GET /api/assistant/conversations/{id} | Current user's conversation messages and saved context preferences |
 | DELETE /api/assistant/conversations/{id} | Remove current user's conversation |
-| POST /api/assistant/chat | question, optional conversation_id and revision (current message count), language (en/fr), scope (all/platform/industry), motor_id, include_workspace |
+| POST /api/assistant/chat | question (2–1,500 characters), optional conversation_id and revision (current message count), language (en/fr), scope (all/platform/industry), motor_id, include_workspace, detail (brief/detailed) |
 
-Chat responses include `answer`, `sources`, `mode` (`rag` or `retrieval_only`), `insufficient_context`, `model`, `latency_ms`, `conversation_id` and `message_count`. Sources-only responses also include an explicit `reason`. Authentication and same-origin checks apply; the model has no action endpoints or credentials in its context. See ASSISTANT.md.
+Chat responses include `answer`, `sources`, `mode` (`rag`, `retrieval_only`, or `conversation` for an authored greeting), `basis` (`sources`, `general`, `mixed`, `conversation`, `clarification`, or fallback `retrieval`), `follow_up_questions`, `insufficient_context`, `model`, `latency_ms`, `conversation_id`, `message_count` and `context`. Context retains `scope`, `detail`, `motor_id` and `include_workspace`. The question's explicit motor ID takes precedence over the dropdown. Retrieval-only responses also include an explicit `reason`. A `rag` mode indicates that the generation pipeline ran; the `basis` field says whether the actual answer used supplied sources or general model knowledge. Authentication and same-origin checks apply; the model has no action endpoints or credentials in its context. See ASSISTANT.md.

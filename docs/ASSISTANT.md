@@ -1,6 +1,19 @@
 # MotoGuard Assistant — LangChain + Groq
 
-The assistant retrieves MotoGuard documentation, public-source industrial notes and shared team documents, then uses Groq through LangChain.js to generate a cited answer. It can include a fresh, server-read snapshot of the simulated fleet. It cannot operate motors, acknowledge alerts, create tasks or change permissions.
+The assistant is MotoGuard's conversational AI support interface. It uses Groq through LangChain.js to answer directly, explain unfamiliar terms, recommend a useful next check and ask a focused question when essential information is missing. Its style is that of a helpful technician; it identifies itself as AI and does not claim to have physically inspected equipment.
+
+For platform and equipment-specific answers, it retrieves MotoGuard documentation, public-source industrial notes and shared team documents. It can include a fresh, server-read snapshot of the simulated fleet. It also answers ordinary general questions using model knowledge when the library has no matching passage. It cannot operate motors, acknowledge alerts, create tasks or change permissions.
+
+## Conversation experience
+
+- Concise answers are the default, generally 60–180 words or less for simple questions. A detailed option and explicit user requests can expand the explanation.
+- The answer comes first, followed by a short explanation or up to three practical checks when relevant. Follow-up questions retain the topic; a new subject can start without a new conversation.
+- Suggested next questions and a copy button make useful answers easy to continue or reuse. Sources stay collapsed until requested, rather than filling the chat with excerpts.
+- Conversation settings retain the selected motor, knowledge focus and answer length when reopening a conversation. An explicitly named motor in the question takes precedence over a previously selected motor.
+- English is the default; French is available through the platform language control. Explicit requests for another answer language are passed to the model.
+- General knowledge, sourced answers, mixed answers and requests for clarification are visibly distinguished. General explanations are not evidence of this installation's actual condition.
+
+The assistant does not promise to answer every question accurately. Unknown motor ratings, precise operating limits and unsupported platform metrics require the correct evidence. Current facts cannot be verified through live web search in this version.
 
 ## Start locally
 
@@ -14,7 +27,7 @@ The assistant retrieves MotoGuard documentation, public-source industrial notes 
 
 For Docker, the Compose file passes `GROQ_API_KEY` and `RAG_MODEL` from the local environment or `.env`. Run `docker compose up --build -d`. For the hosted Site, configure `GROQ_API_KEY` as a **runtime secret** and `RAG_MODEL` as a runtime value, then redeploy. Never put a secret in the hosting manifest, JavaScript bundle or repository.
 
-Without a key, the page explicitly displays **Sources-only mode**. Retrieval and document management work, but no generated answer or live Groq validation is claimed. Invalid credentials, quota errors, timeouts and failed citation checks return labelled source excerpts instead of fabricated model answers.
+Without a key, the page displays **Connection needed**. Source browsing, document management and simple authored greetings work. Technical conversation requires the model connection; no generated answer or live Groq validation is claimed. Invalid credentials, quota errors, timeouts and failed citation checks return a concise explanation and any relevant sources in collapsible panels. Authored greetings do not call Groq and are not presented as model-generated responses.
 
 ## Knowledge and retrieval
 
@@ -22,9 +35,11 @@ The bundled corpus includes seven platform documents and 18 original industrial 
 
 `scripts/knowledge.mjs` loads an explicit document allowlist. It does not scan secrets, private bootstrap membership, runtime databases or arbitrary repository files. Platform documents are rebuilt into the hosted artifact. Restart the local server after editing source documents.
 
-LangChain `RecursiveCharacterTextSplitter` creates overlapping passages. A custom `BaseRetriever` uses BM25-style ranking and English/French term normalization. This is lexical RAG: no embedding API, semantic vector database or model fine-tuning is claimed. `ChatPromptTemplate` and `RunnableSequence` pass the retrieved evidence to `ChatGroq`; `StringOutputParser` parses its response. Retrieved IDs are checked against the cited IDs before an answer is displayed. Valid citation IDs do not prove that every generated claim is true.
+LangChain `RecursiveCharacterTextSplitter` creates overlapping passages. A custom `BaseRetriever` uses BM25-style ranking and English/French term normalization. This is lexical RAG: no embedding API, semantic vector database or model fine-tuning is claimed. `ChatPromptTemplate` and `RunnableSequence` pass the retrieved evidence to `ChatGroq`; `StringOutputParser` parses its response. Retrieval misses no longer block generation: the model can use general knowledge or ask a useful clarification.
 
-Select **Platform & industry**, **MotoGuard**, or **Industrial reference**. Choose a motor when relevant. Workspace context is fetched server-side for current-state questions or an explicitly selected motor. It includes readings, status, sensor-quality findings, recommendations, open alerts, task summaries and recent twin results. It excludes passwords, session tokens, member lists and task discussion comments. Workspace state is always labelled **simulated** and is not reused as a stale conversation answer.
+The response contract includes `answer`, `basis`, `insufficient_context` and `follow_up_questions`. Supported bases are `sources`, `general`, `mixed`, `conversation` and `clarification`; the server uses `retrieval` for unavailable-generation fallbacks. Sourced/mixed answers require valid supplied source IDs. General replies must not invent citations. Explicit platform questions and contextual reading questions cannot return a completed, uncited answer. A missing-fact clarification may be uncited and must mark insufficient context. These checks validate response structure and source identity, **not semantic entailment or factual accuracy**. Prompt instructions constrain unsupported diagnoses, thresholds and safety procedures; they are not a deterministic safety certification.
+
+Under **Conversation settings**, select **Platform & industry**, **MotoGuard**, or **Industrial reference**. This controls the retrieval focus, not the topics a client is allowed to ask about. Choose a motor when relevant. Workspace context is fetched server-side for current-state questions or an explicitly selected motor. It includes readings, status, sensor-quality findings, recommendations, open alerts, task summaries and recent twin results. It excludes passwords, session tokens, member lists and task discussion comments. Workspace state is always labelled **simulated** and is not reused as a stale conversation answer.
 
 ## Adding team documents
 
@@ -44,7 +59,7 @@ The assistant has no action tools. Prompts instruct it to treat retrieved text a
 
 Run `npm test`, `npm run evaluate:rag`, `npm run build` and `npm run validate`. The retrieval evaluation is a small, hand-authored smoke benchmark. Its top-five hit rate is **not answer accuracy**, physical fault accuracy, or a general industrial benchmark. Tests exercise English/French retrieval, no-evidence cases, source URL validation, citation rejection, Groq SDK request wiring with a mocked transport, user isolation, shared-document permissions and rate limits.
 
-Live model quality must be checked with an actual Groq key. Use questions about model metrics, invalid sensors, simulated motor status, a genuinely unsupported motor specification and instructions embedded in an uploaded document. Review the source-to-claim support, units, uncertainty and English/French answers. No live Groq answer-quality score is claimed in this release without those runs.
+Live model quality must be checked with an actual Groq key. See `docs/ASSISTANT_ACCEPTANCE.md` for the conversation acceptance checklist. Review source-to-claim support, units, uncertainty, next-step usefulness and English/French answers. No live Groq answer-quality score is claimed in this release without those runs. The offline model responses used in automated tests are authored fixtures, not evidence of real provider performance.
 
 ## Reference implementation
 
