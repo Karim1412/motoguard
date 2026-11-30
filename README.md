@@ -1,6 +1,5 @@
 # MotoGuard · Team platform
 
-Phase-2 software prototype for TA3NIGA / TSYP 14. English is the default; French navigation and operating controls are available from the language selector. Technical evidence and user-written content retain their original language.
 
 ## Start
 
