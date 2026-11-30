@@ -1,0 +1,481 @@
+{
+  "schema_version": 1,
+  "corpus_name": "MotoGuard industrial motor starter knowledge",
+  "reviewed_date": "2026-11-30",
+  "scope": "A bounded retrieval corpus of original, concise paraphrases from primary public sources. It is not a complete motor-maintenance manual, asset certification, or proof of MotoGuard model performance.",
+  "limitations": [
+    "Manufacturer instructions, motor nameplates, asset-specific limits and applicable local procedures take precedence over general educational guidance.",
+    "Sentences introduced as MotoGuard application or MotoGuard design interpretation are engineering implications for this project, not quoted requirements or manufacturer endorsements.",
+    "Industrial AC and PMSM material is not automatically transferable to the DC conveyor prototype.",
+    "No universal alarm limits, automated actuation instructions or guarantees of diagnosis are supplied.",
+    "Public sources remain subject to their publishers' rights; no source manual, diagram or extended passage is reproduced."
+  ],
+  "articles": [
+    {
+      "id": "industrial-ac-induction-basics",
+      "title": "AC induction motors: rotating field and slip",
+      "category": "industry",
+      "tags": [
+        "AC",
+        "induction",
+        "slip",
+        "speed",
+        "load",
+        "nameplate"
+      ],
+      "content": "In an induction motor, the stator field induces rotor currents; their interaction produces torque. During normal motoring, the rotor turns below synchronous speed. This difference is slip, which generally increases as load rises. Synchronous speed depends on supply frequency and pole count. MotoGuard application: identify motor type, rated speed and drive mode before interpreting speed changes; induction-motor slip relationships do not describe a brushed DC conveyor motor.",
+      "sources": [
+        {
+          "title": "Improving Motor and Drive System Performance: A Sourcebook for Industry",
+          "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/amo_motors_sourcebook_web.pdf",
+          "publisher": "U.S. Department of Energy"
+        }
+      ],
+      "topic": "Motor fundamentals",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "U.S. Department of Energy",
+      "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/amo_motors_sourcebook_web.pdf"
+    },
+    {
+      "id": "industrial-brushed-dc-basics",
+      "title": "Brushed DC motors and the conveyor prototype",
+      "category": "industry",
+      "tags": [
+        "DC",
+        "brushes",
+        "commutator",
+        "PWM",
+        "conveyor"
+      ],
+      "content": "A brushed DC motor uses brushes and a segmented commutator to switch current through rotor windings as the rotor turns. The stator field may come from permanent magnets or field windings. Brushes and the commutator introduce wear mechanisms. PWM is commonly used to control average applied voltage. MotoGuard application: record drive duty and operating state alongside supply voltage and current; classify the actual motor before borrowing diagnostics from another motor family.",
+      "sources": [
+        {
+          "title": "Brushed DC Motors and How to Drive Them",
+          "url": "https://www.diodes.com/design/support/technical-articles/driving-brushed-dc-motors",
+          "publisher": "Diodes Incorporated"
+        }
+      ],
+      "topic": "Motor fundamentals",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "Diodes Incorporated",
+      "url": "https://www.diodes.com/design/support/technical-articles/driving-brushed-dc-motors"
+    },
+    {
+      "id": "industrial-pmsm-basics",
+      "title": "Permanent-magnet synchronous motors",
+      "category": "industry",
+      "tags": [
+        "PMSM",
+        "permanent magnets",
+        "three phase",
+        "rotor",
+        "stator"
+      ],
+      "content": "A PMSM has three-phase stator windings and a permanent-magnet rotor. A controlled three-phase supply creates a rotating stator field that interacts with the rotor field to produce torque. Magnets may be mounted on the rotor surface or embedded inside it. MotoGuard application: a PMSM dataset can demonstrate a model on that motor family; it does not establish accuracy on a different DC conveyor or its surface-temperature sensor.",
+      "sources": [
+        {
+          "title": "Permanent Magnet Synchronous Motor",
+          "url": "https://onlinedocs.microchip.com/oxy/GUID-0A4BC4EE-29F5-4736-8125-17139B84E7B5-en-US-2/GUID-C1C929BC-0D12-40FB-B555-F28B23CB457E.html",
+          "publisher": "Microchip Technology"
+        }
+      ],
+      "topic": "Motor fundamentals",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "Microchip Technology",
+      "url": "https://onlinedocs.microchip.com/oxy/GUID-0A4BC4EE-29F5-4736-8125-17139B84E7B5-en-US-2/GUID-C1C929BC-0D12-40FB-B555-F28B23CB457E.html"
+    },
+    {
+      "id": "industrial-dq-signal-contract",
+      "title": "Why d/q currents are not DC supply current",
+      "category": "industry",
+      "tags": [
+        "PMSM",
+        "d-axis",
+        "q-axis",
+        "Park transformation",
+        "current",
+        "feature contract"
+      ],
+      "content": "PMSM control models often express stator voltage and current in a rotating d/q reference frame using a Park transformation. These components describe a different coordinate system from DC-link current or a single RMS current measurement. MotoGuard application: preserve the meaning, units and reference frame of training features. Do not substitute an ACS712 supply-current value for i_d or i_q; a valid conversion requires the appropriate electrical measurements and rotor-angle convention.",
+      "sources": [
+        {
+          "title": "Permanent Magnet Synchronous Motor",
+          "url": "https://onlinedocs.microchip.com/oxy/GUID-0A4BC4EE-29F5-4736-8125-17139B84E7B5-en-US-2/GUID-C1C929BC-0D12-40FB-B555-F28B23CB457E.html",
+          "publisher": "Microchip Technology"
+        }
+      ],
+      "topic": "Measurements and model inputs",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "Microchip Technology",
+      "url": "https://onlinedocs.microchip.com/oxy/GUID-0A4BC4EE-29F5-4736-8125-17139B84E7B5-en-US-2/GUID-C1C929BC-0D12-40FB-B555-F28B23CB457E.html"
+    },
+    {
+      "id": "industrial-heating-causes",
+      "title": "Investigating abnormal motor heating",
+      "category": "industry",
+      "tags": [
+        "overheating",
+        "airflow",
+        "bearings",
+        "overload",
+        "temperature",
+        "baseline"
+      ],
+      "content": "Motor heating can accompany inadequate airflow, electrical supply problems, overload, bearing trouble or misalignment. A thermal pattern is evidence for investigation, not a unique fault diagnosis. Compare the same asset over time and similar equipment under comparable operation, using manufacturer guidance. MotoGuard application: present abnormal heating together with ambient temperature, load context and corroborating vibration or current trends; report possible causes separately from confirmed findings.",
+      "sources": [
+        {
+          "title": "Using Thermal Imaging to Monitor Motors and Gearboxes",
+          "url": "https://www.fluke.com/en/learn/blog/motors-drives-pumps-compressors/using-thermal-imaging-to-monitor-motors-and-gearboxes",
+          "publisher": "Fluke Corporation"
+        }
+      ],
+      "topic": "Thermal condition",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "Fluke Corporation",
+      "url": "https://www.fluke.com/en/learn/blog/motors-drives-pumps-compressors/using-thermal-imaging-to-monitor-motors-and-gearboxes"
+    },
+    {
+      "id": "industrial-voltage-unbalance",
+      "title": "Three-phase voltage unbalance",
+      "category": "industry",
+      "tags": [
+        "three phase",
+        "voltage unbalance",
+        "current unbalance",
+        "heating",
+        "torque"
+      ],
+      "content": "In three-phase motors, voltage unbalance can produce disproportionately large current unbalance, additional losses, torque pulsations, vibration and overheating. The DOE guide describes voltage unbalance from the largest absolute deviation of the three line voltages from their average. MotoGuard application: this requires suitable three-phase measurements. One DC voltage sensor cannot establish phase unbalance; use equipment-specific limits and qualified electrical investigation rather than a universal platform threshold.",
+      "sources": [
+        {
+          "title": "Eliminate Voltage Unbalance",
+          "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/eliminate_voltage_unbalanced_motor_systemts7.pdf",
+          "publisher": "U.S. Department of Energy"
+        }
+      ],
+      "topic": "Electrical condition",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "U.S. Department of Energy",
+      "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/eliminate_voltage_unbalanced_motor_systemts7.pdf"
+    },
+    {
+      "id": "industrial-off-design-voltage",
+      "title": "Undervoltage, available torque and heating",
+      "category": "industry",
+      "tags": [
+        "undervoltage",
+        "overvoltage",
+        "induction",
+        "torque",
+        "current",
+        "losses"
+      ],
+      "content": "For the AC motors discussed in the DOE guide, reduced supply voltage lowers available starting and breakdown torque. Delivering rated load at reduced voltage can require more current, increasing winding losses and overheating risk. Overvoltage can also degrade operation. MotoGuard application: compare measurements with the motor nameplate and operating context. Do not assume this rated-load AC relationship applies unchanged to a small DC motor whose speed and load also change.",
+      "sources": [
+        {
+          "title": "Improve Motor Operation at Off-Design Voltages",
+          "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/motor_tip_sheet9.pdf",
+          "publisher": "U.S. Department of Energy"
+        }
+      ],
+      "topic": "Electrical condition",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "U.S. Department of Energy",
+      "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/motor_tip_sheet9.pdf"
+    },
+    {
+      "id": "industrial-vibration-evidence",
+      "title": "Vibration indicates condition, not a unique cause",
+      "category": "industry",
+      "tags": [
+        "vibration",
+        "bearings",
+        "imbalance",
+        "looseness",
+        "misalignment",
+        "RMS"
+      ],
+      "content": "Vibration can reveal mechanical problems such as imbalance, misalignment, bearing deterioration and looseness. These mechanisms can coexist, so replacing a bearing without investigating the underlying cause may leave the problem unresolved. MotoGuard application: use overall vibration RMS as a screening and trend feature. A rising scalar RMS value alone does not identify a bearing defect; confirmation needs appropriate diagnostic measurements and operating context.",
+      "sources": [
+        {
+          "title": "Top Measurement Best Practices for Mechanical Maintenance",
+          "url": "https://www.fluke.com/en-us/learn/blog/motors-drives-pumps-compressors/four-must-have-measurement-practices-for-the-mechanical-maintenance-team",
+          "publisher": "Fluke Corporation"
+        }
+      ],
+      "topic": "Mechanical condition",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "Fluke Corporation",
+      "url": "https://www.fluke.com/en-us/learn/blog/motors-drives-pumps-compressors/four-must-have-measurement-practices-for-the-mechanical-maintenance-team"
+    },
+    {
+      "id": "industrial-shaft-alignment",
+      "title": "Alignment, couplings and bearing stress",
+      "category": "industry",
+      "tags": [
+        "shaft alignment",
+        "coupling",
+        "bearings",
+        "vibration",
+        "mechanical stress"
+      ],
+      "content": "Misaligned motor and driven-equipment shafts can cause vibration, noise, elevated bearing or coupling temperatures and premature component failure. A flexible coupling does not eliminate the loads created by excessive misalignment. DOE recommends diagnostic techniques including vibration spectrum analysis to help distinguish bearing wear, misalignment and electrical vibration. MotoGuard application: suggest an alignment inspection as a hypothesis supported by symptoms, with tolerances and correction methods taken from the equipment manufacturer.",
+      "sources": [
+        {
+          "title": "The Importance of Motor Shaft Alignment",
+          "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/importance_motor_shaft_motor_systemts4.pdf",
+          "publisher": "U.S. Department of Energy"
+        }
+      ],
+      "topic": "Mechanical condition",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "U.S. Department of Energy",
+      "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/importance_motor_shaft_motor_systemts4.pdf"
+    },
+    {
+      "id": "industrial-vfd-effects",
+      "title": "VFD effects on insulation and bearings",
+      "category": "industry",
+      "tags": [
+        "VFD",
+        "inverter",
+        "switching",
+        "bearing currents",
+        "insulation",
+        "cables"
+      ],
+      "content": "Variable-speed drives introduce fast voltage transitions and common-mode voltages. These can increase winding-insulation stress and allow damaging currents through bearings. Motor, drive, cable and protection choices matter. MotoGuard application: retain drive type in the asset record and treat VFD-related faults as possibilities requiring specialist confirmation. ABB's source discusses particular applications; its voltage, frame-size and protection recommendations must not become universal limits for every motor.",
+      "sources": [
+        {
+          "title": "Understanding the Effects of Variable Speed Drives on Motors",
+          "url": "https://new.abb.com/drives/branchen-und-applikationen/motors-and-drives-in-potentially-explosive-atmospheres/effects-of-variable-speed-drives-to-motors",
+          "publisher": "ABB"
+        }
+      ],
+      "topic": "Drives",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "ABB",
+      "url": "https://new.abb.com/drives/branchen-und-applikationen/motors-and-drives-in-potentially-explosive-atmospheres/effects-of-variable-speed-drives-to-motors"
+    },
+    {
+      "id": "industrial-low-speed-cooling",
+      "title": "Low speed can reduce self-cooling",
+      "category": "industry",
+      "tags": [
+        "low speed",
+        "cooling fan",
+        "thermal",
+        "load capacity",
+        "VFD"
+      ],
+      "content": "A motor cooled by a shaft-mounted fan can lose cooling effectiveness when operated slowly. Overload and operation beyond the motor's load-capacity curve can increase surface temperature. MotoGuard application: reducing speed is not automatically a safe thermal remedy, especially if torque demand remains high. Consult the motor and drive load-capacity guidance and cooling arrangement before recommending a speed change.",
+      "sources": [
+        {
+          "title": "Understanding the Effects of Variable Speed Drives on Motors",
+          "url": "https://new.abb.com/drives/branchen-und-applikationen/motors-and-drives-in-potentially-explosive-atmospheres/effects-of-variable-speed-drives-to-motors",
+          "publisher": "ABB"
+        }
+      ],
+      "topic": "Drives",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "ABB",
+      "url": "https://new.abb.com/drives/branchen-und-applikationen/motors-and-drives-in-potentially-explosive-atmospheres/effects-of-variable-speed-drives-to-motors"
+    },
+    {
+      "id": "industrial-load-efficiency",
+      "title": "Power, load and efficiency are different quantities",
+      "category": "industry",
+      "tags": [
+        "efficiency",
+        "power factor",
+        "load",
+        "input power",
+        "shaft power",
+        "current"
+      ],
+      "content": "Motor efficiency is useful mechanical output power divided by electrical input power. Nameplate efficiency is not a measurement of present operating efficiency. Part-load behavior varies by motor; current alone becomes a poor load indicator at low load in induction motors. AC real-power estimation also needs power factor and appropriate phase measurements. MotoGuard application: label voltage-times-current estimates and missing assumptions explicitly; do not display motor efficiency without a justified output-power measurement or validated estimator.",
+      "sources": [
+        {
+          "title": "Determining Electric Motor Load and Efficiency",
+          "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/10097517.pdf",
+          "publisher": "U.S. Department of Energy"
+        }
+      ],
+      "topic": "Energy and load",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "U.S. Department of Energy",
+      "url": "https://www.energy.gov/sites/prod/files/2014/04/f15/10097517.pdf"
+    },
+    {
+      "id": "industrial-temperature-measurement",
+      "title": "Surface temperature and thermal measurement limits",
+      "category": "industry",
+      "tags": [
+        "surface temperature",
+        "infrared",
+        "reflections",
+        "winding temperature",
+        "baseline",
+        "DS18B20"
+      ],
+      "content": "Infrared inspection measures apparent surface temperatures. Shiny shafts and couplings can reflect surrounding radiation and appear hotter or colder than they are. Repeated measurements and a consistent baseline help interpret changes. MotoGuard application: identify sensor location and measurement method. A housing-mounted contact sensor and an internal winding-temperature target measure different quantities; do not relabel one as the other without a separately validated relationship.",
+      "sources": [
+        {
+          "title": "How to Inspect a Motor with a Thermal Imager",
+          "url": "https://www.fluke.com/en/learn/blog/thermal-imaging/how-to-inspect-a-motor-with-a-thermal-imager",
+          "publisher": "Fluke Corporation"
+        }
+      ],
+      "topic": "Measurements and model inputs",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "Fluke Corporation",
+      "url": "https://www.fluke.com/en/learn/blog/thermal-imaging/how-to-inspect-a-motor-with-a-thermal-imager"
+    },
+    {
+      "id": "industrial-measurement-confidence",
+      "title": "Calibration and measurement confidence",
+      "category": "industry",
+      "tags": [
+        "calibration",
+        "traceability",
+        "uncertainty",
+        "sensor",
+        "confidence"
+      ],
+      "content": "NIST describes metrological traceability through a documented chain of calibrations, with each step contributing uncertainty. Traceability alone does not guarantee that a result is suitable for a particular decision. MotoGuard application: retain sensor units, calibration history, location and uncertainty where available. An AI score cannot repair an unsuitable measurement, and a high model confidence must not be presented as proof that the sensor is correct.",
+      "sources": [
+        {
+          "title": "NIST Policy on Metrological Traceability",
+          "url": "https://www.nist.gov/calibrations/traceability",
+          "publisher": "National Institute of Standards and Technology"
+        }
+      ],
+      "topic": "Sensor confidence",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "National Institute of Standards and Technology",
+      "url": "https://www.nist.gov/calibrations/traceability"
+    },
+    {
+      "id": "industrial-data-quality-faults",
+      "title": "Separate missing evidence from a healthy motor",
+      "category": "industry",
+      "tags": [
+        "stale data",
+        "missing data",
+        "stuck sensor",
+        "dropout",
+        "LIMITED",
+        "quality"
+      ],
+      "content": "NIST's fitness-for-purpose principle motivates checking whether measurements support the intended decision. MotoGuard design interpretation: track missing values, stale timestamps, implausible readings and suspected stuck channels separately from machine anomalies. A constant signal can be a steady process, so corroborate suspected sensor faults. If essential evidence is unavailable, report LIMITED assessment with the affected channels; absence of evidence must not be converted into a healthy state. This policy is a platform design choice, not a NIST-prescribed algorithm.",
+      "sources": [
+        {
+          "title": "NIST Policy on Metrological Traceability",
+          "url": "https://www.nist.gov/calibrations/traceability",
+          "publisher": "National Institute of Standards and Technology"
+        }
+      ],
+      "topic": "Sensor confidence",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "National Institute of Standards and Technology",
+      "url": "https://www.nist.gov/calibrations/traceability"
+    },
+    {
+      "id": "industrial-maintenance-evidence",
+      "title": "Turn an alert into a documented maintenance decision",
+      "category": "industry",
+      "tags": [
+        "work order",
+        "inspection",
+        "baseline",
+        "recommendations",
+        "verification"
+      ],
+      "content": "Condition monitoring is more useful when thermal, vibration and electrical observations are retained and compared over time. Follow-up measurements can test a suspected cause, and measurements after repair can establish whether the condition improved. MotoGuard application: attach the alert evidence, operating conditions, proposed inspection, owner and outcome to a work order. Recommendations remain advisory; an alert does not prove that replacing a particular component will solve the problem.",
+      "sources": [
+        {
+          "title": "Using Thermal Imaging to Monitor Motors and Gearboxes",
+          "url": "https://www.fluke.com/en/learn/blog/motors-drives-pumps-compressors/using-thermal-imaging-to-monitor-motors-and-gearboxes",
+          "publisher": "Fluke Corporation"
+        },
+        {
+          "title": "Top Measurement Best Practices for Mechanical Maintenance",
+          "url": "https://www.fluke.com/en-us/learn/blog/motors-drives-pumps-compressors/four-must-have-measurement-practices-for-the-mechanical-maintenance-team",
+          "publisher": "Fluke Corporation"
+        }
+      ],
+      "topic": "Maintenance",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "Fluke Corporation",
+      "url": "https://www.fluke.com/en/learn/blog/motors-drives-pumps-compressors/using-thermal-imaging-to-monitor-motors-and-gearboxes"
+    },
+    {
+      "id": "industrial-safe-isolation",
+      "title": "Maintenance requires control of hazardous energy",
+      "category": "industry",
+      "tags": [
+        "isolation",
+        "lockout",
+        "stored energy",
+        "conveyor",
+        "maintenance",
+        "restart"
+      ],
+      "content": "Unexpected startup or release of stored electrical, mechanical, pneumatic, hydraulic or thermal energy can injure people during servicing. OSHA's overview emphasizes trained personnel and hazardous-energy control procedures. MotoGuard application: maintenance instructions must defer to authorized personnel, site isolation procedures and equipment guidance; a software stop or dashboard acknowledgement is not verified energy isolation. This U.S. source supplies general safety principles, not a statement of Tunisian legal compliance. The assistant must not authorize restart.",
+      "sources": [
+        {
+          "title": "Control of Hazardous Energy (Lockout/Tagout): Overview",
+          "url": "https://www.osha.gov/control-hazardous-energy/",
+          "publisher": "Occupational Safety and Health Administration"
+        }
+      ],
+      "topic": "Maintenance safety",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "Occupational Safety and Health Administration",
+      "url": "https://www.osha.gov/control-hazardous-energy/"
+    },
+    {
+      "id": "industrial-digital-twin-limits",
+      "title": "Digital-twin credibility and what-if limits",
+      "category": "industry",
+      "tags": [
+        "digital twin",
+        "validation",
+        "uncertainty",
+        "simulation",
+        "what-if",
+        "model limits"
+      ],
+      "content": "NIST recommends verification, validation and uncertainty quantification throughout a manufacturing digital twin's life cycle, judged against its intended purpose. MotoGuard application: disclose calibration data, supported operating ranges and prediction error. Mark simulated scenarios as simulations. A model fitted to observational data does not by itself prove the causal effect of changing load, cooling or maintenance. A health score is an advisory summary unless independently calibrated against clearly defined outcomes.",
+      "sources": [
+        {
+          "title": "Credibility Consideration for Digital Twins in Manufacturing",
+          "url": "https://www.nist.gov/publications/credibility-consideration-digital-twins-manufacturing",
+          "publisher": "National Institute of Standards and Technology"
+        }
+      ],
+      "topic": "Digital twin",
+      "kind": "reference",
+      "reviewed_at": "2026-11-30",
+      "source": "National Institute of Standards and Technology",
+      "url": "https://www.nist.gov/publications/credibility-consideration-digital-twins-manufacturing"
+    }
+  ]
+}

@@ -14,15 +14,8 @@ test-results/
 reports/
 data/raw/
 
-# Private deployment configuration and generated files
-.openai/
-config/hosted-members.json
-*.sqlite
-*.sqlite-*
-*.db
-*.zip
-*.tar.gz
 .env.*
 !.env.example
-.DS_Store
-Thumbs.db
+
+.openai/hosting.json
+config/hosted-members.json

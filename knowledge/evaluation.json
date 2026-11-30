@@ -1,0 +1,25 @@
+{
+  "description": "Small hand-authored retrieval smoke set, not a model-answer or industrial-accuracy benchmark.",
+  "cases": [
+    {"question":"How does slip relate to an induction motor?","expected":"industrial-ac-induction-basics","scope":"industry"},
+    {"question":"How do brushes and the commutator work in a DC motor?","expected":"industrial-brushed-dc-basics","scope":"industry"},
+    {"question":"Can I use ACS712 supply current as i_d and i_q?","expected":"industrial-dq-signal-contract","scope":"industry"},
+    {"question":"Why would a motor overheat when airflow is inadequate?","expected":"industrial-heating-causes","scope":"industry"},
+    {"question":"What can three phase voltage unbalance cause?","expected":"industrial-voltage-unbalance","scope":"industry"},
+    {"question":"Does reduced voltage reduce available induction motor torque?","expected":"industrial-off-design-voltage","scope":"industry"},
+    {"question":"Can overall vibration RMS identify a bearing defect?","expected":"industrial-vibration-evidence","scope":"industry"},
+    {"question":"Can shaft misalignment cause hot bearings?","expected":"industrial-shaft-alignment","scope":"industry"},
+    {"question":"How does a VFD affect bearing currents and winding insulation?","expected":"industrial-vfd-effects","scope":"industry"},
+    {"question":"Why can a shaft fan cool less effectively at low speed?","expected":"industrial-low-speed-cooling","scope":"industry"},
+    {"question":"Can current alone measure motor efficiency?","expected":"industrial-load-efficiency","scope":"industry"},
+    {"question":"Does a surface temperature sensor measure winding temperature?","expected":"industrial-temperature-measurement","scope":"industry"},
+    {"question":"What does sensor calibration traceability mean?","expected":"industrial-measurement-confidence","scope":"industry"},
+    {"question":"Does stale missing sensor data mean the motor is healthy?","expected":"industrial-data-quality-faults","scope":"industry"},
+    {"question":"Is a software stop enough to isolate stored energy?","expected":"industrial-safe-isolation","scope":"industry"},
+    {"question":"How do I validate a digital twin?","expected":"industrial-digital-twin-limits","scope":"industry"},
+    {"question":"Pourquoi un moteur surchauffe avec un problème de refroidissement ?","expected":"industrial-heating-causes","scope":"industry"},
+    {"question":"Que faire avec un capteur figé et des données manquantes ?","expected":"industrial-data-quality-faults","scope":"industry"},
+    {"question":"What datasets and accuracy does MotoGuard report?","expected":"mg-validation","scope":"platform"},
+    {"question":"How do I add a Groq API key to the assistant?","expected":"mg-assistant","scope":"platform"}
+  ]
+}

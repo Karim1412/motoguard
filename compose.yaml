@@ -3,6 +3,9 @@ services:
     build: .
     ports:
       - "127.0.0.1:3000:3000"
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      RAG_MODEL: ${RAG_MODEL:-openai/gpt-oss-120b}
     volumes:
       - motoguard-data:/app/runtime
     restart: unless-stopped

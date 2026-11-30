@@ -1,0 +1,235 @@
+{
+  "evaluated_at": "2026-11-30T00:27:19.451Z",
+  "scope": "Small hand-authored retrieval smoke set, not a model-answer or industrial-accuracy benchmark.",
+  "documents": 25,
+  "chunks": 55,
+  "queries": 20,
+  "top5_hits": 20,
+  "top5_hit_rate": 1,
+  "live_model_evaluated": false,
+  "results": [
+    {
+      "question": "How does slip relate to an induction motor?",
+      "expected": "industrial-ac-induction-basics",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-ac-induction-basics",
+        "industrial-off-design-voltage",
+        "industrial-load-efficiency"
+      ],
+      "hit": true
+    },
+    {
+      "question": "How do brushes and the commutator work in a DC motor?",
+      "expected": "industrial-brushed-dc-basics",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-brushed-dc-basics",
+        "industrial-ac-induction-basics",
+        "industrial-pmsm-basics",
+        "industrial-off-design-voltage",
+        "industrial-voltage-unbalance"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Can I use ACS712 supply current as i_d and i_q?",
+      "expected": "industrial-dq-signal-contract",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-dq-signal-contract",
+        "industrial-voltage-unbalance",
+        "industrial-off-design-voltage",
+        "industrial-brushed-dc-basics",
+        "industrial-heating-causes"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Why would a motor overheat when airflow is inadequate?",
+      "expected": "industrial-heating-causes",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-heating-causes",
+        "industrial-low-speed-cooling",
+        "industrial-off-design-voltage",
+        "industrial-voltage-unbalance"
+      ],
+      "hit": true
+    },
+    {
+      "question": "What can three phase voltage unbalance cause?",
+      "expected": "industrial-voltage-unbalance",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-voltage-unbalance",
+        "industrial-pmsm-basics"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Does reduced voltage reduce available induction motor torque?",
+      "expected": "industrial-off-design-voltage",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-off-design-voltage",
+        "industrial-voltage-unbalance",
+        "industrial-ac-induction-basics",
+        "industrial-low-speed-cooling",
+        "industrial-brushed-dc-basics"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Can overall vibration RMS identify a bearing defect?",
+      "expected": "industrial-vibration-evidence",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-vibration-evidence",
+        "industrial-shaft-alignment",
+        "industrial-heating-causes"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Can shaft misalignment cause hot bearings?",
+      "expected": "industrial-shaft-alignment",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-vibration-evidence",
+        "industrial-shaft-alignment",
+        "industrial-heating-causes"
+      ],
+      "hit": true
+    },
+    {
+      "question": "How does a VFD affect bearing currents and winding insulation?",
+      "expected": "industrial-vfd-effects",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-vfd-effects"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Why can a shaft fan cool less effectively at low speed?",
+      "expected": "industrial-low-speed-cooling",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-low-speed-cooling",
+        "industrial-load-efficiency"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Can current alone measure motor efficiency?",
+      "expected": "industrial-load-efficiency",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-load-efficiency",
+        "industrial-off-design-voltage",
+        "industrial-voltage-unbalance",
+        "industrial-brushed-dc-basics",
+        "industrial-heating-causes"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Does a surface temperature sensor measure winding temperature?",
+      "expected": "industrial-temperature-measurement",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-temperature-measurement",
+        "industrial-low-speed-cooling",
+        "industrial-pmsm-basics"
+      ],
+      "hit": true
+    },
+    {
+      "question": "What does sensor calibration traceability mean?",
+      "expected": "industrial-measurement-confidence",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-measurement-confidence"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Does stale missing sensor data mean the motor is healthy?",
+      "expected": "industrial-data-quality-faults",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-data-quality-faults",
+        "industrial-pmsm-basics",
+        "industrial-load-efficiency",
+        "industrial-voltage-unbalance"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Is a software stop enough to isolate stored energy?",
+      "expected": "industrial-safe-isolation",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-safe-isolation"
+      ],
+      "hit": true
+    },
+    {
+      "question": "How do I validate a digital twin?",
+      "expected": "industrial-digital-twin-limits",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-digital-twin-limits"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Pourquoi un moteur surchauffe avec un problème de refroidissement ?",
+      "expected": "industrial-heating-causes",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-low-speed-cooling",
+        "industrial-heating-causes",
+        "industrial-off-design-voltage",
+        "industrial-voltage-unbalance"
+      ],
+      "hit": true
+    },
+    {
+      "question": "Que faire avec un capteur figé et des données manquantes ?",
+      "expected": "industrial-data-quality-faults",
+      "scope": "industry",
+      "retrieved": [
+        "industrial-data-quality-faults"
+      ],
+      "hit": true
+    },
+    {
+      "question": "What datasets and accuracy does MotoGuard report?",
+      "expected": "mg-validation",
+      "scope": "platform",
+      "retrieved": [
+        "mg-validation",
+        "mg-validation",
+        "mg-hardware",
+        "mg-training",
+        "mg-assistant"
+      ],
+      "hit": true
+    },
+    {
+      "question": "How do I add a Groq API key to the assistant?",
+      "expected": "mg-assistant",
+      "scope": "platform",
+      "retrieved": [
+        "mg-assistant",
+        "mg-assistant",
+        "mg-validation",
+        "mg-api",
+        "mg-api"
+      ],
+      "hit": true
+    }
+  ]
+}

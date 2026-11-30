@@ -1,6 +1,6 @@
 # API and integration
 
-All API routes except authentication status/setup/login require sign-in. Mutations require admin/engineer/technician; team management requires admin. Hosted identity comes from trusted platform headers. Local HTTP strips those headers and uses HttpOnly SameSite=Strict session cookies.
+All API routes except authentication status/setup/login require sign-in. Operations mutations require admin/engineer/technician; team management requires admin. Assistant conversations are private per account; shared knowledge changes require admin or engineer. Hosted identity comes from trusted platform headers. Local HTTP strips those headers and uses HttpOnly SameSite=Strict session cookies.
 
 | Route | Purpose / fields |
 | --- | --- |
@@ -31,3 +31,19 @@ Anomaly vector construction is `features()` in `ml/train_anomaly.py`; exported n
 Temperature responses include expected/forecast values, empirical healthy-reference band, initialization and out-of-envelope flags. Uninitialized or out-of-envelope outputs must not authorize a healthy status.
 
 The hardware MQTT/LoRa gateway is not connected. These signed-in benchmark endpoints are not device authentication endpoints. See HARDWARE_HANDOFF.md. There is no actuator endpoint.
+
+## Assistant endpoints
+
+| Route | Purpose / fields |
+| --- | --- |
+| GET /api/assistant/status | Provider configuration status, document counts; no secrets |
+| GET /api/assistant/documents | Shared knowledge metadata |
+| POST /api/assistant/documents | title, content (80–50,000 characters), category (platform/industry), optional source and HTTPS url |
+| GET /api/assistant/documents/{id} | Read a document |
+| DELETE /api/assistant/documents/{id} | Remove a team document from future retrieval |
+| GET /api/assistant/conversations | Current user's latest conversations |
+| GET /api/assistant/conversations/{id} | Current user's conversation messages |
+| DELETE /api/assistant/conversations/{id} | Remove current user's conversation |
+| POST /api/assistant/chat | question, optional conversation_id and revision (current message count), language (en/fr), scope (all/platform/industry), motor_id, include_workspace |
+
+Chat responses include `answer`, `sources`, `mode` (`rag` or `retrieval_only`), `insufficient_context`, `model`, `latency_ms`, `conversation_id` and `message_count`. Sources-only responses also include an explicit `reason`. Authentication and same-origin checks apply; the model has no action endpoints or credentials in its context. See ASSISTANT.md.

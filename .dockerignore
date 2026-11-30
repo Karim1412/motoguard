@@ -10,9 +10,8 @@ __pycache__
 research
 test-results
 
-.openai
-config/hosted-members.json
+node_modules
 .env
 .env.*
-*.zip
-*.tar.gz
+.git
+runtime

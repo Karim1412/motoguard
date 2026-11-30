@@ -67,10 +67,16 @@ The exact-freeze rule needs calibration for quantized steady-state sensors. Heal
 
 ## Software checks
 
-15 automated tests passed: model parity, target separation, split disjointness, quality failures, cooling alerts, supply events, twin non-mutation, roles, conflicting task updates, immutable forecasts, inference input validation, and real HTTP persistence across restart. Portable inference matches Python on 320 chronological temperature/forecast fixtures and 25 anomaly vectors. A few ULPs of tolerance are allowed only on the elapsed-time exponential forecast feature to account for Python/V8 exp differences at a tree boundary.
+25 automated tests passed, including ten assistant tests. The original 15 cover: model parity, target separation, split disjointness, quality failures, cooling alerts, supply events, twin non-mutation, roles, conflicting task updates, immutable forecasts, inference input validation, and real HTTP persistence across restart. Portable inference matches Python on 320 chronological temperature/forecast fixtures and 25 anomaly vectors. A few ULPs of tolerance are allowed only on the elapsed-time exponential forecast feature to account for Python/V8 exp differences at a tree boundary.
 
 Browser checks exercised overview, twin save/apply/recovery, task creation/assignment/comment/status, language switching and evidence cards. Docker configuration is provided but was not run here. Hardware gateway, real intervention effects, physical protection and operational scaling are unverified.
 
 ## Reproduction
 
 Exact results and partitions: models/*_metrics.json. Source hashes: anomaly metrics and temperature audit. Pinned SKAB commit: data/skab_manifest.json. Frozen candidates/seed: ml/protocol.json. Commands: TRAINING.md.
+
+## Assistant retrieval and integration
+
+The 20 hand-authored retrieval smoke questions found their expected document in the top five results (20/20). This measures retrieval on a small known corpus; it is not chatbot answer accuracy or an independent industrial benchmark. English and French retrieval, knowledge permissions, conversation ownership, rate limiting, source checks and Groq SDK wiring were tested. All provider tests use a mock transport, with external fetch blocked during the suite. No live Groq model answers were evaluated because a Groq API key was not provided.
+
+Browser QA checked assistant navigation, English/French controls, retrieved source excerpts and shared-document ingestion followed by successful retrieval. Generated answers remain pending live provider activation and expert evaluation.

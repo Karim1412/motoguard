@@ -1,4 +1,5 @@
 import {newMotor,advanceMotor,simulateTwin,pmsmStep,scoreTree,SCENARIOS} from './engine.js';
+import {chunkDocument,answerQuestion,runtimeStatus,workspaceDocument,safeSourceUrl} from './rag.js';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 const uuid=()=>crypto.randomUUID();
 const now=()=>Date.now();
@@ -12,7 +13,7 @@ async function hash(password,salt=crypto.randomUUID()){
  return salt+':'+Array.from(new Uint8Array(bits)).map(v=>v.toString(16).padStart(2,'0')).join('');
 }
 async function validPassword(password,stored){if(!stored)return false;const actual=await hash(password,stored.split(':')[0]);let diff=actual.length^stored.length;for(let i=0;i<actual.length;i++)diff|=actual.charCodeAt(i)^stored.charCodeAt(i);return diff===0;}
-export function createHandler({html,models,bench,hostedMembers=[]}){
+export function createHandler({html,models,bench,hostedMembers=[],knowledge=[],ragModel=null}){
  async function record(db,id){const row=await db.prepare('SELECT * FROM records WHERE id=?').bind(id).first();return row?{...JSON.parse(row.body),_revision:row.revision}:null;}
  async function put(db,id,kind,value,revision){const body=JSON.stringify(value);if(revision===undefined){await db.prepare('INSERT INTO records(id,kind,body,revision,updated_at) VALUES(?,?,?,0,?)').bind(id,kind,body,now()).run();return;}
   const r=await db.prepare('UPDATE records SET body=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?').bind(body,now(),id,revision).run();if(!r.meta?.changes)throw problem('Someone updated this record. Refresh and try again.',409);}
@@ -41,11 +42,11 @@ export function createHandler({html,models,bench,hostedMembers=[]}){
  }
  return async function handle(request,env){try{
   const url=new URL(request.url),path=url.pathname,db=env.DB,write=!['GET','HEAD'].includes(request.method);
-  if(path==='/health')return json({status:'ready',version:'1.0.0',mode:env.LOCAL_MODE?'local':'hosted'});
-  if(!path.startsWith('/api/'))return new Response(html,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com"}});
+  if(path==='/health')return json({status:'ready',version:'1.1.0',mode:env.LOCAL_MODE?'local':'hosted'});
+  if(!path.startsWith('/api/'))return new Response(typeof html==='function'?html():html,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self' https://chatgpt.com https://*.chatgpt.com"}});
   if(!db)throw problem('Database binding is unavailable',503);
   if(write){const origin=request.headers.get('origin');if(origin&&origin!==url.origin)throw problem('Cross-origin write rejected',403);if(request.headers.get('sec-fetch-site')==='cross-site')throw problem('Cross-site write rejected',403);}
-  let body={};if(write&&request.method!=='DELETE'){if(Number(request.headers.get('content-length')||0)>250000)throw problem('Request too large',413);const raw=await request.text();if(raw.length>250000)throw problem('Request too large',413);try{body=raw?JSON.parse(raw):{};}catch{throw problem('Invalid JSON');}}
+  let body={};if(write&&request.method!=='DELETE'){if(Number(request.headers.get('content-length')||0)>250000)throw problem('Request too large',413);const raw=await request.text();if(raw.length>250000)throw problem('Request too large',413);try{body=raw?JSON.parse(raw):{};}catch{throw problem('Invalid JSON');}if(!body||typeof body!=='object'||Array.isArray(body))throw problem('A JSON object is required');}
   if(path==='/api/auth/status'){const user=await getUser(request,env);const count=await db.prepare('SELECT COUNT(*) AS n FROM members').first();return json({user,local:!!env.LOCAL_MODE,needs_setup:env.LOCAL_MODE&&count.n===0});}
   if(path==='/api/auth/login'||path==='/api/auth/setup'){
    if(!env.LOCAL_MODE||request.method!=='POST')throw problem('Use ChatGPT sign-in for this workspace',403);
@@ -57,6 +58,61 @@ export function createHandler({html,models,bench,hostedMembers=[]}){
   const user=await getUser(request,env);if(!user)throw problem('Sign in to continue',401);
   const editor=()=>{if(!['admin','engineer','technician'].includes(user.role))throw problem('Your role is read-only',403);};const admin=()=>{if(user.role!=='admin')throw problem('Administrator role required',403);};
   if(path==='/api/auth/logout'){const token=(request.headers.get('cookie')||'').match(/mg_session=([^;]+)/)?.[1];if(token)await db.prepare('DELETE FROM sessions WHERE token=?').bind(token).run();const r=json({ok:true});r.headers.set('set-cookie','mg_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return r;}
+  if(path.startsWith('/api/assistant')){
+   const librarian=()=>{if(!['admin','engineer'].includes(user.role))throw problem('An administrator or engineer must manage knowledge sources',403);};
+   const custom=await list(db,'knowledge');
+   const documents=[...knowledge,...custom];
+   const summary=d=>({id:d.id,title:d.title,category:d.category,kind:d.kind||'team',source:d.source,url:d.url,sources:d.sources||[],reviewed_at:d.reviewed_at,updated_at:d.updated_at,chunks:d.chunks?.length||0,characters:d.content?.length||0});
+   if(path==='/api/assistant/status'&&request.method==='GET')return json({...runtimeStatus(env),documents:documents.length,chunks:documents.reduce((n,d)=>n+(d.chunks?.length||0),0),can_manage:['admin','engineer'].includes(user.role),limitations:['Starter library; not exhaustive industrial knowledge.','No live web search.','All fleet telemetry is simulated.','Conversations are private to your account; uploaded knowledge is shared with this workspace.']});
+   if(path==='/api/assistant/documents'&&request.method==='GET')return json({documents:documents.map(summary)});
+   if(path==='/api/assistant/documents'&&request.method==='POST'){
+    librarian();if(custom.length>=30)throw problem('The workspace supports 30 team documents. Remove an old document first.');
+    const title=text(body.title,140),content=typeof body.content==='string'?body.content.trim():'';
+    if(title.length<3||content.length<80||content.length>50000)throw problem('Use a title and 80–50,000 characters of plain document text.');
+    const url=body.url?safeSourceUrl(body.url):'';if(body.url&&(!url||!url.startsWith('https:')))throw problem('Source links must be valid HTTPS URLs');
+    const doc={id:'kb-'+uuid(),title,content,category:body.category==='platform'?'platform':'industry',source:text(body.source,180)||'Team-supplied document',url,kind:'team',reviewed_at:'',updated_at:now(),created_by:user.id,tags:[]};
+    doc.chunks=await chunkDocument(doc);await put(db,doc.id,'knowledge',doc);await audit(db,user,'Added assistant knowledge',doc.title);return json(summary(doc),201);
+   }
+   if(path.match(/^\/api\/assistant\/documents\/[^/]+$/)){
+    const id=path.split('/').at(-1),doc=documents.find(d=>d.id===id);if(!doc)throw problem('Document not found',404);
+    if(request.method==='GET')return json({...summary(doc),content:doc.content});
+    if(request.method==='DELETE'){librarian();if(!custom.some(d=>d.id===id))throw problem('Bundled reference documents are maintained in the project source',403);await db.prepare("DELETE FROM records WHERE id=? AND kind='knowledge'").bind(id).run();await audit(db,user,'Removed assistant knowledge',doc.title);return json({ok:true});}
+   }
+   if(path==='/api/assistant/conversations'&&request.method==='GET'){
+    const chats=(await db.prepare("SELECT body FROM records WHERE kind='assistant_chat' AND json_extract(body,'$.owner_id')=? ORDER BY updated_at DESC LIMIT 25").bind(user.id).all()).results.map(r=>JSON.parse(r.body));
+    return json({conversations:chats.map(c=>({id:c.id,title:c.title,updated_at:c.updated_at,messages:c.messages.length}))});
+   }
+   if(path.match(/^\/api\/assistant\/conversations\/[^/]+$/)){
+    const id=path.split('/').at(-1),chat=await record(db,id);if(!chat||!id.startsWith('chat-')||chat.owner_id!==user.id)throw problem('Conversation not found',404);
+    if(request.method==='GET')return json({id:chat.id,title:chat.title,messages:chat.messages});
+    if(request.method==='DELETE'){await db.prepare("DELETE FROM records WHERE id=? AND kind='assistant_chat'").bind(id).run();return json({ok:true});}
+   }
+   if(path==='/api/assistant/chat'&&request.method==='POST'){
+    const question=typeof body.question==='string'?body.question.trim():'';
+    if(question.length<3||question.length>1500)throw problem('Use a question between 3 and 1,500 characters.');
+    if(!['all','platform','industry'].includes(body.scope||'all'))throw problem('Unknown knowledge scope');
+    let chat=body.conversation_id?await record(db,text(body.conversation_id)):null;
+    if(body.conversation_id&&(!chat||!String(body.conversation_id).startsWith('chat-')||chat.owner_id!==user.id))throw problem('Conversation not found',404);
+    if(chat&&body.revision!==undefined&&body.revision!==chat.messages.length)throw problem('This conversation changed. Reload it before sending.',409);
+    const bucket=Math.floor(now()/900000);
+    const limit=await db.prepare('INSERT INTO assistant_limits(member_id,bucket,hits) VALUES(?,?,1) ON CONFLICT(member_id,bucket) DO UPDATE SET hits=hits+1 WHERE hits<20').bind(user.id,bucket).run();
+    if(!limit.meta?.changes)throw problem('Chat limit reached: 20 questions per 15 minutes. Please try again later.',429);
+    await db.prepare('DELETE FROM assistant_limits WHERE bucket<?').bind(bucket-1).run();
+    const fleet=await initialize(db),motorId=text(body.motor_id,80);
+    if(motorId&&!fleet.motors.some(m=>m.id===motorId))throw problem('Unknown motor');
+    const history=(chat?.messages||[]).map(m=>({role:m.role,content:m.content}));
+    const currentQuestion=question+' '+history.filter(m=>m.role==='user').slice(-1).map(m=>m.content).join(' ');
+    const wantsState=body.include_workspace===true&&body.scope!=='industry'&&(motorId||body.scope==='platform'||/\b(mg-0\d|current|currently|today|now|fleet|workspace|reading|readings|alert|alerts|task|tasks|actuel|actuellement|mesures|alerte|alertes|parc|taches|maintenant)\b/i.test(currentQuestion));
+    const workspace=wantsState?workspaceDocument(fleet,await list(db,'task'),motorId):null;
+    const answer=await answerQuestion({question,history,language:body.language==='fr'?'fr':'en',scope:body.scope||'all',documents:documents.flatMap(d=>d.chunks||[]),workspace,env,modelOverride:ragModel});
+    if(!chat){chat={id:'chat-'+uuid(),owner_id:user.id,title:question.slice(0,70),messages:[],created_at:now()};}
+    chat.messages.push({role:'user',content:question,created_at:now()},{role:'assistant',content:answer.answer,...answer,created_at:now()});
+    chat.messages=chat.messages.slice(-40);chat.updated_at=now();await put(db,chat.id,'assistant_chat',chat,chat._revision);
+    await db.prepare("DELETE FROM records WHERE kind='assistant_chat' AND json_extract(body,'$.owner_id')=? AND id NOT IN (SELECT id FROM records WHERE kind='assistant_chat' AND json_extract(body,'$.owner_id')=? ORDER BY updated_at DESC LIMIT 25)").bind(user.id,user.id).run();
+    return json({...answer,conversation_id:chat.id,message_count:chat.messages.length});
+   }
+   throw problem('Assistant endpoint not found',404);
+  }
   if(path==='/api/snapshot'){
    const fleet=await initialize(db),tasks=await list(db,'task'),members=(await db.prepare('SELECT id,email,name,role FROM members ORDER BY created_at').all()).results;
    const activity=(await db.prepare('SELECT actor,action,target,created_at FROM audit ORDER BY created_at DESC LIMIT 30').all()).results;

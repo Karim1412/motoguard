@@ -7,3 +7,9 @@
 - Eclipse Ditto, OpenRemote and Atlas CMMS were architectural research references. Their server code is not incorporated.
 
 The new platform source is supplied to the team for its project. This delivery does not automatically relicense third-party datasets, excerpts, or pre-existing team material. Retain the above notices when redistributing research artifacts.
+
+## Assistant dependencies and reference notes
+
+The assistant uses LangChain.js (`@langchain/core`, `@langchain/groq`, `@langchain/textsplitters`), the Groq SDK and esbuild. Pinned dependency versions and package licenses are available through `package-lock.json` and the installed packages. The generated Worker preserves dependency legal notices. Groq is an external model service with separate account terms.
+
+`knowledge/industrial.json` contains original short paraphrases with publisher and source links from DOE, Microchip, Diodes, Fluke, ABB, NIST and OSHA. No manufacturer manual is bundled in full. These publishers do not endorse MotoGuard. Preserve article attribution when sharing the corpus.

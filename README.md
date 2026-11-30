@@ -2,17 +2,13 @@
 
 Phase-2 software prototype for TA3NIGA / TSYP 14. English is the default; French navigation and operating controls are available from the language selector. Technical evidence and user-written content retain their original language.
 
-## Push to GitHub
-
-See [GITHUB_SETUP.md](GITHUB_SETUP.md) for the first push and team collaboration. The package includes source, trained artifacts and evaluation records; large raw datasets are downloaded separately.
-
 ## Start
 
-Install **Node.js 24 or later** from https://nodejs.org/. No npm dependencies, API keys, Python, or hardware are required to run the platform.
+Install **Node.js 24 or later** from https://nodejs.org/. Run `npm ci` once to install the pinned JavaScript dependencies. Hardware and Python are not required. A Groq API key enables generated chatbot answers; source retrieval works without it.
 
 **Windows:** extract the ZIP, double-click `start.bat`, open **http://127.0.0.1:3000**, and create your administrator. Keep the terminal open.
 
-**Terminal:** `npm start`. For a temporary password-free demonstration use `npm run demo` or `start-demo.bat`. Demo records live in memory and disappear when the server stops; they are separate from the authenticated workspace.
+**Terminal:** `npm ci`, then `npm start`. For a temporary password-free demonstration use `npm run demo` or `start-demo.bat`. Demo records live in memory and disappear when the server stops; they are separate from the authenticated workspace.
 
 **Docker:** `docker compose up --build -d`, then open the same address. The volume retains records. Docker configuration is included; the release was tested with Node directly, not a Docker daemon.
 
@@ -27,6 +23,7 @@ Install **Node.js 24 or later** from https://nodejs.org/. No npm dependencies, A
 | Health / maintenance | Explained condition index, inspection recommendations, assigned tasks, comments, status and activity |
 | Digital twin | Ten-minute thermal projection saved before intervention, simulated action and subsequent recovery comparison |
 | Power events | Sag, outage and restoration journal; manual restart inspection advice |
+| Assistant | LangChain + Groq RAG, cited sources, private conversations, shared knowledge and simulated motor context |
 | Team | Durable shared records, role enforcement, conflict detection, English/French controls |
 
 The fleet uses a **12 V surface-temperature simulation**. The measured PMSM winding model and SKAB pump classifier have separate profiles; they are not mapped onto incompatible conveyor signals.
@@ -44,7 +41,7 @@ Sensor corruption is not physical sensor-failure accuracy. Health and recommenda
 
 ## Team use
 
-The standalone project starts with no predefined members. Create your administrator in the browser on first local startup. A separately hosted Site uses its own sign-in and access policy; configure its authorized users separately from application roles.
+The hosted workspace uses ChatGPT sign-in and a restricted Site allowlist. The owner has administrator rights. To add a teammate, grant Site access and save their app role on the Team screen. These are separate permissions.
 
 Locally, create the first administrator, then add accounts on the Team screen. Teammates must use the same running server; separate local copies do not synchronize. Admins manage roles; engineers/technicians operate and maintain tasks; viewers read only. A conflicting edit is rejected instead of overwriting another teammate's changes. Password recovery is available through `node scripts/reset-password.mjs EMAIL` on the server console. There is no self-service password-change page yet.
 
@@ -63,7 +60,7 @@ Simulation advances only while an editor has the running workspace open. It is n
 
 Run `npm test` and `npm run validate:sensors`. Python training is optional; see [TRAINING.md](docs/TRAINING.md). Large raw datasets are downloaded separately; trained models are included.
 
-Runtime has no third-party JavaScript packages. Local records use SQLite; hosting uses a Worker and D1. `config/hosted-members.example.json` is an empty template. Local startup uses your own accounts. For a separate Worker deployment, copy the template to the ignored `config/hosted-members.json` and configure your own administrator; add your own hosting project configuration. No previous deployment identity or member emails are included.
+The assistant uses pinned LangChain packages; esbuild bundles the hosted Worker. See [ASSISTANT.md](docs/ASSISTANT.md) for Groq setup, knowledge coverage and validation limits. Local records use SQLite; hosting uses a Worker and D1. `config/hosted-members.json` is server-only bootstrap membership for this private deployment and is ignored by local authentication. Change it deliberately before deploying an independently owned workspace.
 
 For local backup, stop the server and copy the entire `runtime` directory. Do not publish it or commit it. For shared network hosting, configure HTTPS and restrict access to your team; local startup binds loopback by default.
 

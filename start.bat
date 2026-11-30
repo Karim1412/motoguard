@@ -7,5 +7,9 @@ if errorlevel 1 (
   exit /b 1
 )
 echo Open http://127.0.0.1:3000 in your browser. Keep this window open.
-node scripts/server.mjs
+if not exist node_modules (
+  call npm ci
+  if errorlevel 1 exit /b 1
+)
+node --env-file-if-exists=.env scripts/server.mjs
 pause
