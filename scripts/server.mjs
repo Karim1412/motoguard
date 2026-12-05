@@ -15,16 +15,26 @@ const DB={prepare:prepared};
 const read=name=>JSON.parse(fs.readFileSync(path.join(root,'models',name),'utf8'));
 const models={temperature:read('temperature.json'),forecast:read('forecast.json'),anomaly:read('anomaly.json')};
 const bench=read('evidence.json');
-const ui=()=>fs.readFileSync(path.join(root,'ui/index.html'),'utf8').replace('/*__CSS__*/',fs.readFileSync(path.join(root,'ui/style.css'),'utf8')+'\n'+fs.readFileSync(path.join(root,'ui/assistant.css'),'utf8')).replace('/*__JS__*/',fs.readFileSync(path.join(root,'ui/app.js'),'utf8')).replace('/*__RAG_JS__*/',fs.readFileSync(path.join(root,'ui/assistant.js'),'utf8'));
+const ui=()=>fs.readFileSync(path.join(root,'ui/index.html'),'utf8').replace('/*__CSS__*/',fs.readFileSync(path.join(root,'ui/style.css'),'utf8')+'\n'+fs.readFileSync(path.join(root,'ui/assistant.css'),'utf8')+'\n'+fs.readFileSync(path.join(root,'ui/live.css'),'utf8')).replace('/*__JS__*/',()=>fs.readFileSync(path.join(root,'ui/app.js'),'utf8')+'\n'+fs.readFileSync(path.join(root,'ui/live.js'),'utf8')).replace('/*__RAG_JS__*/',fs.readFileSync(path.join(root,'ui/assistant.js'),'utf8'));
 const handler=createHandler({html:ui,models,bench,knowledge:await loadKnowledge()});
 const providerEnv=Object.fromEntries(['RAG_MODEL','GROQ_API_KEY'].map(k=>[k,process.env[k]]));
+// Live rig over MQTT: --hardware (ESP32 on USB) or --rig-sim (virtual rig, same messages)
+let LIVE=null;
+if(process.argv.includes('--hardware')||process.argv.includes('--rig-sim')){
+ const {createLiveStore,RIG_CONFIG}=await import('../app/live.js');const {startRig}=await import('./rig.mjs');
+ const config={...RIG_CONFIG,...(process.env.RIG_WARMUP_S?{WARMUP_S:Number(process.env.RIG_WARMUP_S)}:{}),...(process.env.RIG_K?{K_C_PER_A2:Number(process.env.RIG_K)}:{})};
+ const simulate=process.argv.includes('--rig-sim'),store=createLiveStore({mode:simulate?'simulated-rig':'hardware',config});
+ const portArg=process.argv.includes('--serial')?process.argv[process.argv.indexOf('--serial')+1]:undefined;
+ const rig=await startRig({simulate,serialPath:process.env.RIG_PORT||portArg,store,logDir:path.join(data,'rig')});
+ LIVE={store,rig};
+}
 const attempts=new Map();
 const server=http.createServer(async(req,res)=>{try{
  if(req.url.startsWith('/api/auth/login')||req.url.startsWith('/api/auth/setup')){const key=req.socket.remoteAddress;let a=attempts.get(key)||{n:0,t:Date.now()};if(Date.now()-a.t>900000)a={n:0,t:Date.now()};a.n++;attempts.set(key,a);if(a.n>40){res.writeHead(429,{'content-type':'application/json'});res.end(JSON.stringify({error:'Too many login attempts. Try again in 15 minutes.'}));return;}}
  let chunks=[],size=0;for await(const chunk of req){size+=chunk.length;if(size>260000){res.writeHead(413);res.end();return;}chunks.push(chunk);}
  const headers=new Headers();for(const [k,v]of Object.entries(req.headers)){if(k.startsWith('oai-'))continue;if(v)headers.set(k,Array.isArray(v)?v.join(','):v);}
  const request=new Request('http://'+(req.headers.host||'localhost')+req.url,{method:req.method,headers,body:['GET','HEAD'].includes(req.method)?undefined:Buffer.concat(chunks)});
- const response=await handler(request,{...providerEnv,DB,LOCAL_MODE:true,DEMO});res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
+ const response=await handler(request,{...providerEnv,DB,LOCAL_MODE:true,DEMO,LIVE});res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
  }catch(error){res.writeHead(500,{'content-type':'application/json'});res.end(JSON.stringify({error:'Server error'}));console.error(error.message);}});
 const arg=k=>process.argv.includes(k)?process.argv[process.argv.indexOf(k)+1]:undefined;
 const port=Number(process.env.PORT||arg('--port')||3000),host=process.env.HOST||arg('--host')||(process.argv.includes('--dev')?'0.0.0.0':'127.0.0.1');server.listen(port,host,()=>console.log(`MotoGuard ready at http://${host}:${server.address().port}. ${DEMO?'Temporary demonstration; data resets on restart.':'Create the first administrator in the browser.'}`));
