@@ -30,7 +30,12 @@ Anomaly vector construction is `features()` in `ml/train_anomaly.py`; exported n
 
 Temperature responses include expected/forecast values, empirical healthy-reference band, initialization and out-of-envelope flags. Uninitialized or out-of-envelope outputs must not authorize a healthy status.
 
-The hardware MQTT/LoRa gateway is not connected. These signed-in benchmark endpoints are not device authentication endpoints. See HARDWARE_HANDOFF.md. There is no actuator endpoint.
+The 12 V rig is connected over USB → MQTT when the server runs with `--hardware` (or `--rig-sim`); see [LIVE_RIG.md](LIVE_RIG.md). LoRa/4G remains the industrial plan.
+
+| Route | Purpose / fields |
+| --- | --- |
+| GET /api/live | Live rig state: link, last measured sample, analysis, recommendations, alerts, events, samples (`window` seconds) and notifications after `since` |
+| POST /api/live/command | command: PING, STOP or RESET (editor roles). RESET is an operator restart that the firmware refuses while unsafe; nothing restarts automatically |
 
 ## Assistant endpoints
 
