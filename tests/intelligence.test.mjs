@@ -81,3 +81,50 @@ test('Safety limits: desired vs reported drives the commands sent to the rig', (
   assert.deepEqual(store.limitsStatus().pending, ['TEMP_WARN']);
   assert.deepEqual(store.pendingCommands(), ['SET TEMP_WARN 42.00', 'LIMITS']);
 });
+
+import { computeSpectrum, diagnose, syntheticWindow } from '../app/spectrum.js';
+
+test('FFT finds a known 25 Hz tone with the right amplitude (firmware algorithm parity)', () => {
+  const w = syntheticWindow({ runHz: 25, a1: 0.1, a2: 0, noise: 0 });
+  const s = computeSpectrum(w.xs, w.ys, w.zs);
+  assert.ok(Math.abs(s.peak_hz - 25) < 1.6, 'peak at ' + s.peak_hz);
+  // x + 0.7x + 0.3x on three axes -> combined amplitude ≈ 0.1·√(1+0.49+0.09)
+  assert.ok(Math.abs(s.peak_g - 0.1 * Math.sqrt(1.58)) < 0.02, 'amplitude ' + s.peak_g);
+  assert.equal(s.bins.length, 32);
+});
+
+test('Vibration signature diagnosis separates unbalance, misalignment, looseness and bearing wear', () => {
+  const cases = { unbalance: { a1: 0.12 }, misalignment: { a1: 0.05, a2: 0.06 }, looseness: { a1: 0.05, harmonics: 3 }, bearing: { bearing: 0.05 } };
+  for (const [fault, o] of Object.entries(cases)) {
+    const w = syntheticWindow({ runHz: 24.5, ...o });
+    const d = diagnose(computeSpectrum(w.xs, w.ys, w.zs), { runHz: 24.5, runSource: 'tachometer', baselineRms: 0.03 });
+    assert.equal(d.findings[0].fault, fault, `${fault} → ${d.summary}`);
+  }
+  const n = syntheticWindow({ runHz: 24.5 });
+  assert.equal(diagnose(computeSpectrum(n.xs, n.ys, n.zs), { runHz: 24.5, baselineRms: 0.03 }).elevated, false);
+});
+
+test('Health trend: a steady decline projects when maintenance is due', () => {
+  let clock = 9_000_000, seq = 0;
+  const store = createLiveStore({ now: () => clock, config: { ...RIG_CONFIG, BASELINE_SAMPLES: 60, TREND_BUCKET_S: 10 } });
+  store.applyThresholds({ ...DEFAULTS, warmup_s: 30, maint_health: 60 }, 2);
+  store.ingest(T + 'gateway', JSON.stringify({ online: true, serial: true }));
+  for (let i = 0; i < 400; i++) {
+    clock += 1000; seq += 1;
+    const temp = 31 + Math.max(0, i - 100) * 0.02;   // slow degradation after 100 s
+    store.ingest(T + 'telemetry', JSON.stringify({ seq, uptime_ms: seq * 1000, temperature: temp, ambient: 24, current: 0.42, current_filtered: 0.42, vibration: 0.09, motor_state: 'FORWARD', health: 'HEALTHY', sensors: { dht22: true, ds18b20: true, adxl345: true, acs712: true } }));
+  }
+  const tr = store.state().analysis.trend;
+  assert.ok(tr.n >= 8 && tr.slope_per_h < 0, 'declining: ' + JSON.stringify({ n: tr.n, slope: tr.slope_per_h }));
+});
+
+test('Feedback: a false alarm on a behaviour alert is absorbed into the learned normal behaviour', () => {
+  const { store, send } = rig();
+  for (let i = 0; i < 110; i++) send();
+  for (let i = 0; i < 60; i++) send({ vibration: 0.28 });
+  assert.ok(store.state().analysis.behaviour.score >= 10);
+  const n = store.absorbRecent(60);
+  assert.ok(n >= 50);
+  send({ vibration: 0.28 });
+  assert.ok(store.state().analysis.behaviour.score < 10, 'adapted score ' + store.state().analysis.behaviour.score);
+});

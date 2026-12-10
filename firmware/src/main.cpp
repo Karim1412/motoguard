@@ -23,7 +23,7 @@
 #include <PubSubClient.h>
 #include <Preferences.h>
 
-#define FIRMWARE_VERSION "motorguard-rig-1.4"
+#define FIRMWARE_VERSION "motorguard-rig-1.5"
 #define DEVICE_ID "MG-RIG"
 #define TOPIC_BASE "motorguard/" DEVICE_ID "/"
 
@@ -40,7 +40,7 @@
 struct OutMsg {
   char leaf[12];
   bool retain;
-  char data[960];
+  char data[1400];
 };
 
 QueueHandle_t outQueue = nullptr;
@@ -256,7 +256,18 @@ float sumSquared = 0.0;
 
 int vibrationSamples = 0;
 
-const int VIBRATION_WINDOW = 25;
+// Vibration spectrum: 256 samples at 400 Hz (0.64 s), Hann window, radix-2 FFT per axis,
+// power summed over X/Y/Z. Resolution 1.5625 Hz, range 0-200 Hz.
+const int FFT_N = 256;
+const float FS_HZ = 400.0f;
+float vx[FFT_N], vy[FFT_N], vz[FFT_N];
+float fre[FFT_N], fim[FFT_N];
+float specAmp[FFT_N / 2];         // amplitude in g per bin
+int vibCount = 0;
+bool specReady = false;
+float specPeakHz = 0, specPeakG = 0, bandLow = 0, bandMid = 0, bandHigh = 0;
+float topHz[3] = {0, 0, 0}, topG[3] = {0, 0, 0};
+uint16_t specBins[32];            // 32 bins of 6.25 Hz, max amplitude in mg
 
 // ======================================================
 // JSON OUTPUT HELPERS
@@ -802,64 +813,148 @@ bool initADXL345() {
 
   if (!writeADXL(0x2D, 0x00)) return false;   // standby
   if (!writeADXL(0x31, 0x0A)) return false;   // full resolution, +/-8 g
-  if (!writeADXL(0x2C, 0x09)) return false;   // 50 Hz
+  if (!writeADXL(0x2C, 0x0C)) return false;   // 400 Hz output data rate (200 Hz bandwidth)
+  if (!writeADXL(0x38, 0x80)) return false;   // FIFO stream mode (32 samples deep)
   if (!writeADXL(0x2D, 0x08)) return false;   // measure
 
   return true;
 }
 
+void fftInPlace(float* re, float* im, int n) {
+  for (int i = 1, j = 0; i < n; i++) {             // bit reversal
+    int bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { float t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (int len = 2; len <= n; len <<= 1) {
+    float ang = -2.0f * PI / len, wr = cosf(ang), wi = sinf(ang);
+    for (int i = 0; i < n; i += len) {
+      float cr = 1, ci = 0;
+      for (int k = 0; k < len / 2; k++) {
+        float ur = re[i + k], ui = im[i + k];
+        float xr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci;
+        float xi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+        re[i + k] = ur + xr; im[i + k] = ui + xi;
+        re[i + k + len / 2] = ur - xr; im[i + k + len / 2] = ui - xi;
+        float nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
+      }
+    }
+  }
+}
+
+void addAxisSpectrum(const float* v, float* power) {
+  float mean = 0;
+  for (int i = 0; i < FFT_N; i++) mean += v[i];
+  mean /= FFT_N;
+  for (int i = 0; i < FFT_N; i++) {
+    float w = 0.5f - 0.5f * cosf(2 * PI * i / (FFT_N - 1));   // Hann
+    fre[i] = (v[i] - mean) * w;
+    fim[i] = 0;
+  }
+  fftInPlace(fre, fim, FFT_N);
+  for (int k = 0; k < FFT_N / 2; k++) power[k] += fre[k] * fre[k] + fim[k] * fim[k];
+}
+
+void computeSpectrum() {
+  static float power[FFT_N / 2];
+  for (int k = 0; k < FFT_N / 2; k++) power[k] = 0;
+  addAxisSpectrum(vx, power);
+  addAxisSpectrum(vy, power);
+  addAxisSpectrum(vz, power);
+  const float scale = 2.0f / (FFT_N * 0.5f);   // Hann coherent gain 0.5 -> amplitude in g
+  float df = FS_HZ / FFT_N;
+  bandLow = bandMid = bandHigh = 0;
+  specPeakG = 0; specPeakHz = 0;
+  for (int i = 0; i < 3; i++) { topHz[i] = 0; topG[i] = 0; }
+  for (int k = 1; k < FFT_N / 2; k++) {        // skip DC
+    float a = sqrtf(power[k]) * scale;
+    specAmp[k] = a;
+    float f = k * df;
+    if (f < 10) bandLow += a * a; else if (f < 50) bandMid += a * a; else bandHigh += a * a;
+  }
+  for (int k = 2; k < FFT_N / 2 - 1; k++) {    // local maxima above 2 Hz
+    float a = specAmp[k];
+    if (a <= specAmp[k - 1] || a < specAmp[k + 1]) continue;
+    for (int i = 0; i < 3; i++) {
+      if (a > topG[i]) {
+        for (int j = 2; j > i; j--) { topG[j] = topG[j - 1]; topHz[j] = topHz[j - 1]; }
+        topG[i] = a; topHz[i] = k * df;
+        break;
+      }
+    }
+  }
+  specPeakHz = topHz[0]; specPeakG = topG[0];
+  bandLow = sqrtf(bandLow); bandMid = sqrtf(bandMid); bandHigh = sqrtf(bandHigh);
+  for (int b = 0; b < 32; b++) {
+    float m = 0;
+    for (int k = b * 4; k < b * 4 + 4 && k < FFT_N / 2; k++) if (k > 0 && specAmp[k] > m) m = specAmp[k];
+    specBins[b] = (uint16_t)fminf(65535.0f, m * 1000.0f);
+  }
+  specReady = true;
+}
+
+// Drains the ADXL345 FIFO (400 Hz). Shock check per sample, RMS + spectrum per 256-sample window.
 void readVibration() {
 
   if (!adxlInitialized) {
     return;
   }
 
-  uint8_t data[6];
-
-  if (!readADXL(0x32, data, 6)) {
+  uint8_t status;
+  if (!readADXL(0x39, &status, 1)) {
     adxlOK = false;
     emergencyStop("ADXL345 communication failure");
     return;
   }
 
-  adxlOK = true;
+  int entries = status & 0x3F;
+  uint8_t data[6];
 
-  int16_t rawX = (int16_t)(data[0] | (data[1] << 8));
-  int16_t rawY = (int16_t)(data[2] | (data[3] << 8));
-  int16_t rawZ = (int16_t)(data[4] | (data[5] << 8));
+  for (int e = 0; e < entries; e++) {
 
-  ax = rawX * 0.0039f;
-  ay = rawY * 0.0039f;
-  az = rawZ * 0.0039f;
+    if (!readADXL(0x32, data, 6)) {
+      adxlOK = false;
+      emergencyStop("ADXL345 communication failure");
+      return;
+    }
 
-  if (fabsf(ax) >= 7.5f || fabsf(ay) >= 7.5f || fabsf(az) >= 7.5f) {
-    emergencyStop("Extreme mechanical shock");
-  }
+    adxlOK = true;
 
-  sumX += ax;
-  sumY += ay;
-  sumZ += az;
-  sumSquared += ax * ax + ay * ay + az * az;
+    int16_t rawX = (int16_t)(data[0] | (data[1] << 8));
+    int16_t rawY = (int16_t)(data[2] | (data[3] << 8));
+    int16_t rawZ = (int16_t)(data[4] | (data[5] << 8));
 
-  vibrationSamples++;
+    ax = rawX * 0.0039f;
+    ay = rawY * 0.0039f;
+    az = rawZ * 0.0039f;
 
-  if (vibrationSamples >= VIBRATION_WINDOW) {
+    if (fabsf(ax) >= 7.5f || fabsf(ay) >= 7.5f || fabsf(az) >= 7.5f) {
+      emergencyStop("Extreme mechanical shock");
+    }
 
-    float meanX = sumX / vibrationSamples;
-    float meanY = sumY / vibrationSamples;
-    float meanZ = sumZ / vibrationSamples;
+    vx[vibCount] = ax;
+    vy[vibCount] = ay;
+    vz[vibCount] = az;
+    vibCount++;
 
-    float variance = sumSquared / vibrationSamples
-                     - meanX * meanX - meanY * meanY - meanZ * meanZ;
+    if (vibCount >= FFT_N) {
 
-    vibrationRMS = sqrtf(fmaxf(0.0f, variance));
-    vibrationReady = true;
+      float sx = 0, sy = 0, sz = 0, sq = 0;
+      for (int i = 0; i < FFT_N; i++) {
+        sx += vx[i]; sy += vy[i]; sz += vz[i];
+        sq += vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i];
+      }
+      float mx = sx / FFT_N, my = sy / FFT_N, mz = sz / FFT_N;
+      vibrationRMS = sqrtf(fmaxf(0.0f, sq / FFT_N - mx * mx - my * my - mz * mz));   // gravity removed
+      vibrationReady = true;
 
-    sumX = sumY = sumZ = sumSquared = 0.0;
-    vibrationSamples = 0;
+      computeSpectrum();
+      vibCount = 0;
 
-    if (vibrationRMS >= VIBRATION_DANGER) {
-      emergencyStop("Critical motor vibration");
+      if (vibrationRMS >= VIBRATION_DANGER) {
+        emergencyStop("Critical motor vibration");
+      }
     }
   }
 }
@@ -1395,24 +1490,31 @@ void sendTelemetry() {
   jsonNumber(bv,  sizeof(bv),  inaType && inaOK ? busVoltage : NAN, 3);
   jsonNumber(ic,  sizeof(ic),  inaType && inaOK ? inaCurrent : NAN, 4);
   jsonNumber(rpm, sizeof(rpm), tachPPR ? shaftRpm : NAN, 0);
+  char spec[420] = "null";
+  if (specReady && adxlOK) {
+    int p = snprintf(spec, sizeof(spec), "{\"fs\":400,\"n\":256,\"peak_hz\":%.2f,\"peak_g\":%.4f,\"bands\":[%.4f,%.4f,%.4f],\"top\":[[%.2f,%.4f],[%.2f,%.4f],[%.2f,%.4f]],\"bins\":[",
+      specPeakHz, specPeakG, bandLow, bandMid, bandHigh, topHz[0], topG[0], topHz[1], topG[1], topHz[2], topG[2]);
+    for (int b = 0; b < 32 && p < (int)sizeof(spec) - 8; b++) p += snprintf(spec + p, sizeof(spec) - p, b ? ",%u" : "%u", specBins[b]);
+    snprintf(spec + p, sizeof(spec) - p, "]}");
+  }
 
   char ipText[16];
   safeText(ipText, sizeof(ipText), netIp);
 
-  char buf[960];
+  char buf[1400];
   snprintf(buf, sizeof(buf),
     "{\"type\":\"telemetry\",\"device\":\"" DEVICE_ID "\",\"firmware\":\"" FIRMWARE_VERSION "\","
     "\"seq\":%lu,\"uptime_ms\":%lu,"
     "\"temperature\":%s,\"ambient\":%s,\"humidity\":%s,"
     "\"current\":%s,\"current_filtered\":%s,\"vibration\":%s,\"ax\":%s,\"ay\":%s,\"az\":%s,"
-    "\"ir_temp\":%s,\"ir_ambient\":%s,\"bus_voltage\":%s,\"ina_current\":%s,\"rpm\":%s,"
+    "\"ir_temp\":%s,\"ir_ambient\":%s,\"bus_voltage\":%s,\"ina_current\":%s,\"rpm\":%s,\"spec\":%s,"
     "\"motor_state\":\"%s\",\"health\":\"%s\",\"warning\":\"%s\",\"fault\":\"%s\","
     "\"latched\":%s,\"startup_grace\":%s,\"rpwm\":%d,\"lpwm\":%d,\"acs_offset_mv\":%s,"
     "\"sensors\":{\"dht22\":%s,\"ds18b20\":%s,\"adxl345\":%s,\"acs712\":%s%s%s%s},"
     "\"net\":{\"wifi\":%s,\"mqtt\":%s,\"rssi\":%d,\"ip\":\"%s\"}}",
     telemetrySeq, millis(),
     t, amb, hum, cur, curf, vib, x, y, z,
-    irt, ira, bv, ic, rpm,
+    irt, ira, bv, ic, rpm, spec,
     motorStateText(), healthText(healthState),
     healthState == WARNING ? warningReason : "None",
     healthState == DANGER ? faultReason : "None",
@@ -1482,7 +1584,7 @@ void setup() {
   // Network runs in its own task on core 0 so a slow Wi-Fi/MQTT link never delays protection.
   outQueue = xQueueCreate(6, sizeof(OutMsg));
   cmdQueue = xQueueCreate(4, 48);
-  mqtt.setBufferSize(1100);
+  mqtt.setBufferSize(1600);
   mqtt.setKeepAlive(15);
   mqtt.setSocketTimeout(3);
   mqtt.setCallback(onMqttMessage);

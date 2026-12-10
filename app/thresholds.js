@@ -24,6 +24,7 @@ export const THRESHOLDS = [
   { key: 'residual_watch', group: 'Thermal model', label: 'Above expected — watch', unit: '°C', cls: 'advisory', def: 5, min: 2, max: 30, step: 0.5, help: 'Measured minus expected (learned rig model).' },
   { key: 'residual_alert', group: 'Thermal model', label: 'Above expected — alert', unit: '°C', cls: 'advisory', def: 10, min: 3, max: 40, step: 0.5, help: '' },
   { key: 'ttl_alert_min', group: 'Prediction', label: 'Time-to-trip alert', unit: 'min', cls: 'advisory', def: 10, min: 1, max: 60, step: 1, help: 'Alert when the temperature trend reaches the trip limit within this time.' },
+  { key: 'maint_health', group: 'Prediction', label: 'Maintenance health level', unit: '/100', cls: 'advisory', def: 60, min: 20, max: 90, step: 1, help: 'The health trend is projected to this level to estimate when maintenance is due.' },
   { key: 'anomaly_watch', group: 'Learned behaviour model', label: 'Anomaly score — watch', unit: 'σ', cls: 'advisory', def: 5, min: 2, max: 20, step: 0.5, help: 'Distance from the learned healthy behaviour.' },
   { key: 'anomaly_alert', group: 'Learned behaviour model', label: 'Anomaly score — alert', unit: 'σ', cls: 'advisory', def: 10, min: 3, max: 40, step: 0.5, help: 'Held for 3 consecutive samples.' },
   { key: 'stale_s', group: 'Data quality', label: 'Telemetry timeout', unit: 's', cls: 'advisory', def: 5, min: 2, max: 60, step: 1, help: 'No data for this long → LIMITED confidence.' },

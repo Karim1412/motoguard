@@ -71,3 +71,10 @@
 .th-hist{border-top:1px solid var(--line);padding:8px 0;font-size:14px}
 #th-reason{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px}
 @media(max-width:1200px){.intel-grid,.th-layout{grid-template-columns:1fr}}
+
+.intel-grid2{grid-template-columns:1.4fr 1fr;gap:16px;margin-bottom:16px}
+.spec-sum{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--mint)}
+.spec-sum.warn{background:#fff4e5}
+.fb-btns{display:flex;gap:6px;flex-wrap:wrap}
+.aq-row td{vertical-align:top}
+@media(max-width:1200px){.intel-grid2{grid-template-columns:1fr}}

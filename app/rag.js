@@ -52,27 +52,34 @@ export function runtimeStatus(env) {
  const enabled=!!env.GROQ_API_KEY;
  return {provider:enabled?'groq':null,mode:enabled?'rag':'retrieval_only',model:enabled?(env.RAG_MODEL||'openai/gpt-oss-120b'):null,framework:'LangChain.js',retrieval:'BM25-style lexical retrieval with EN/FR term mapping',web_search:false};
 }
+function intelligenceLines(i,value){const b=i.behaviour||{},p=i.prediction||{},sp=i.spectrum,tr=i.trend;return [
+ 'Learned behaviour model: '+(b.learning?'still learning ('+b.learning+')':'distance from learned normal '+value(b.score,'σ')+(b.top?' driven by '+b.top.label+' ('+value(b.top.value,b.top.unit)+' vs learned '+value(b.top.mean,b.top.unit)+')':'')+'; watch at '+b.watch+'σ, alert at '+b.alert+'σ'),
+ 'Trip prediction: '+(Number.isFinite(p.ttl_trip_min)?'about '+p.ttl_trip_min.toFixed(1)+' min until the '+p.trip_limit+' °C trip at '+value(p.slope,'°C/min'):'no rising trend toward the '+p.trip_limit+' °C trip'),
+ 'Vibration signature (on-board FFT): '+(sp?sp.summary+(sp.findings?.length?' — '+sp.findings.map(f=>f.label+' '+Math.round(f.confidence*100)+'%: '+f.evidence+'; action: '+f.action).join(' | '):'')+'; running speed '+value(sp.run_hz,'Hz')+' from '+sp.run_source:'not available'),
+ 'Health trend: '+(tr?(Number.isFinite(tr.eta_h)?'maintenance level '+tr.threshold+' projected in '+tr.eta_h.toFixed(1)+' h (slope '+tr.slope_per_h.toFixed(2)+'/h, R² '+tr.r2.toFixed(2)+')':tr.note):'not available'),
+ 'Sensor fusion notes: '+(i.fusion.join('; ')||'none')+'; learned thermal constant K '+value(i.thermal_k,'°C/A²')+'; thresholds version '+i.thresholds_version+(i.limits_in_sync?' (confirmed on the rig)':' (rig not yet confirmed)')];}
 export function workspaceDocument(fleet,tasks,motorId) {
  const selected=fleet.motors.filter(m=>!motorId||m.id===motorId);
  const value=(n,unit='')=>Number.isFinite(n)?Number(n.toFixed(3))+' '+unit:'Unavailable';
  const content=[
-  'CURRENT WORKSPACE SNAPSHOT — ALL readings below are SIMULATED, not physical measurements. This snapshot is not a confirmed diagnosis.',
+  'CURRENT WORKSPACE SNAPSHOT — motors marked MEASURED are the real 12 V rig (ESP32 sensors); all others are SIMULATED. This snapshot is not a confirmed diagnosis.',
   'Retrieved at: '+new Date().toISOString(),
   ...selected.map(m=>[
-   m.id+' · '+m.name+' · SIMULATED',
-   'Simulated measurement time: '+new Date(m.clock).toISOString(),
+   m.id+' · '+m.name+' · '+(m.source==='measured'?'MEASURED (live rig)':'SIMULATED'),
+   (m.source==='measured'?'Measurement time: ':'Simulated measurement time: ')+new Date(m.clock).toISOString(),
    'Status: '+m.analysis.status+'; sensor quality: '+m.analysis.quality.status+'; health index: '+(m.analysis.health??'Unavailable')+' (policy index, not failure probability).',
    'Surface temperature: '+value(m.last.temperature,'°C')+'; expected surface: '+value(m.last.expected,'°C')+'; ambient: '+value(m.last.ambient,'°C'),
    'Current: '+value(m.last.current,'A')+'; voltage: '+value(m.last.voltage,'V')+'; vibration: '+value(m.last.vibration,'g RMS')+'; speed: '+value(m.last.speed,'rpm'),
    'Quality findings: '+(m.analysis.quality.findings.map(f=>f.sensor+': '+f.type+' — '+f.reason).join('; ')||'No configured quality check failed.'),
    'Operating reasons: '+(m.analysis.reasons.map(r=>r.detail).join('; ')||'No configured deviation.'),
-   'Suggested inspections: '+(m.recommendations.map(r=>r.title+': '+r.reason).join('; ')||'None.')
+   'Suggested inspections: '+(m.recommendations.map(r=>r.title+': '+r.reason).join('; ')||'None.'),
+   ...(m.intelligence?intelligenceLines(m.intelligence,value):[])
   ].join('\n')),
   'Open alerts: '+(fleet.alerts.filter(a=>a.status!=='resolved'&&(!motorId||a.motor_id===motorId)).map(a=>a.motor_id+' · '+a.title+' · '+a.status+' · '+a.reason).join('\n')||'None.'),
   'Task summaries: '+(tasks.filter(t=>!motorId||t.motor_id===motorId).slice(0,12).map(t=>t.motor_id+' · '+t.title+' · '+t.status+' · '+t.priority).join('\n')||'None.'),
   'Twin trials: '+(fleet.twins.filter(t=>!motorId||t.motor_id===motorId).slice(0,3).map(t=>t.motor_id+' · '+t.status+' · simulated intervention only; recovery MAE '+value(t.recovery?.mae,'°C')).join('\n')||'None.')
  ].join('\n\n');
- return new Document({pageContent:content.slice(0,14500),metadata:{id:'workspace-snapshot',title:motorId?motorId+' · current simulated state':'Current simulated workspace',category:'workspace',kind:'workspace',url:motorId?'/#motor/'+motorId:'/#overview',source:'MotoGuard API',updated_at:Date.now()}});
+ return new Document({pageContent:content.slice(0,14500),metadata:{id:'workspace-snapshot',title:motorId?motorId+(selected[0]?.source==='measured'?' · current measured state (live rig)':' · current simulated state'):'Current workspace (simulated fleet + live rig)',category:'workspace',kind:'workspace',url:motorId?'/#motor/'+motorId:'/#overview',source:'MotoGuard API',updated_at:Date.now()}});
 }
 
 function conversationalReply(question,language) {
@@ -124,7 +131,7 @@ export async function answerQuestion({question,history=[],language='en',scope='a
   let answer=reason==='provider_not_configured'?(fr?'Les réponses personnalisées nécessitent la connexion de Groq.':'Personalized answers need a Groq connection.'):(fr?'Je n’ai pas pu terminer cette réponse. Vous pouvez réessayer dans un instant.':'I couldn’t complete that answer. You can try again in a moment.');
   if(sources.length)answer+=' '+(fr?'Les références pertinentes sont disponibles ci-dessous ; ouvrez-les pour consulter le texte original.':'Relevant references are available below; open them to read the original text.');
   else answer+=' '+(fr?'Aucun document correspondant n’a été trouvé dans la bibliothèque actuelle.':'No matching document was found in the current library.');
-  if(sources.some(s=>s.kind==='workspace'))answer+=' '+(fr?'Les données du parc sont simulées.':'Workspace data is simulated.');
+  if(sources.some(s=>s.kind==='workspace'))answer+=' '+(sources.some(s=>s.kind==='workspace'&&/measured/.test(s.title))?(fr?'MG-RIG : mesures réelles ; le reste du parc est simulé.':'MG-RIG data is measured; the rest of the fleet is simulated.'):(fr?'Les données du parc sont simulées.':'Workspace data is simulated.'));
   return {answer,sources:sources.slice(0,3),mode:'retrieval_only',basis:'retrieval',reason,follow_up_questions:[],insufficient_context:true,latency_ms:Date.now()-started,model:null};
  };
  if(status.mode!=='rag'&&!modelOverride)return fallback('provider_not_configured');

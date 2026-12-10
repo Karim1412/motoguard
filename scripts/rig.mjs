@@ -20,10 +20,11 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { computeSpectrum, syntheticWindow } from '../app/spectrum.js';
 
 export const DEVICE = 'MG-RIG';
 export const TOPIC = `motorguard/${DEVICE}`;
-const ALLOWED = /^(PING|STOP|RESET|LIMITS|VERBOSE [01]|SET (TEMP_WARN|TEMP_DANGER|I_WARN|I_BLOCK|I_CRIT|VIB_WARN|VIB_DANGER) \d{1,3}(\.\d{1,3})?|SIM (normal|cooling|blockage|sensor|vibration|hot|sag|stall|acsfault))$/i;
+const ALLOWED = /^(PING|STOP|RESET|LIMITS|VERBOSE [01]|SET (TEMP_WARN|TEMP_DANGER|I_WARN|I_BLOCK|I_CRIT|VIB_WARN|VIB_DANGER) \d{1,3}(\.\d{1,3})?|SIM (normal|cooling|blockage|sensor|vibration|hot|sag|stall|acsfault|misalign|looseness|bearing|wear))$/i;
 const ESP_VENDORS = ['10C4', '1A86', '0403', '303A', '067B'];
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), '[rig]', ...a);
@@ -95,10 +96,10 @@ class VirtualRig {
     this.onLine = onLine; this.seq = 0; this.ev = 0; this.t0 = Date.now();
     this.temp = 27; this.amb = 24.5; this.hum = 48; this.cur = 0; this.curf = 0; this.vib = 0.06; this.volt = 12.05; this.rpm = 0;
     this.state = 'INITIALIZING'; this.health = 'WARNING'; this.warning = 'Waiting for sensors'; this.fault = 'None';
-    this.latched = false; this.scenario = 'normal'; this.startAt = 0; this.dsOK = true;
+    this.latched = false; this.scenario = 'normal'; this.startAt = 0; this.dsOK = true; this.wear = 0;
     this.lim = { TEMP_WARN: 45, TEMP_DANGER: 60, I_WARN: 1.0, I_BLOCK: 1.3, I_CRIT: 2.0, VIB_WARN: 0.3, VIB_DANGER: 0.8 };
     this.hard = { TEMP_WARN: [30, 70], TEMP_DANGER: [40, 80], I_WARN: [0.2, 2.5], I_BLOCK: [0.3, 3.0], I_CRIT: [0.5, 4.0], VIB_WARN: [0.1, 1.5], VIB_DANGER: [0.2, 2.0] };
-    this.line({ type: 'hello', device: DEVICE, firmware: 'motorguard-rig-sim-1.4' });
+    this.line({ type: 'hello', device: DEVICE, firmware: 'motorguard-rig-sim-1.5' });
     this.event('sensors', 'info', 'Detected: MLX90614 IR, INA219 V/I, tachometer');
     this.limits();
     this.event('boot', 'info', 'Virtual rig ready; checking sensors');
@@ -114,7 +115,7 @@ class VirtualRig {
   stop(reason) { if (this.state === 'STOPPED') return; this.state = 'STOPPED'; this.latched = true; this.health = 'DANGER'; this.fault = reason; this.event('emergency_stop', 'danger', reason); }
   command(cmd) {
     const c = cmd.trim().toUpperCase();
-    if (c === 'PING') return this.ack('PING', true, 'motorguard-rig-sim-1.4');
+    if (c === 'PING') return this.ack('PING', true, 'motorguard-rig-sim-1.5');
     if (c === 'LIMITS') { this.limits(); return this.ack('LIMITS', true, 'Limits reported'); }
     const set = c.match(/^SET ([A-Z_]+) (-?[0-9.]+)$/);
     if (set) {
@@ -135,7 +136,7 @@ class VirtualRig {
       return setTimeout(() => this.start(), 1500);
     }
     if (c.startsWith('SIM ')) {
-      this.scenario = c.slice(4).toLowerCase(); this.dsOK = this.scenario !== 'sensor';
+      this.scenario = c.slice(4).toLowerCase(); this.dsOK = this.scenario !== 'sensor'; if (this.scenario !== 'wear') this.wear = 0;
       if (this.scenario === 'blockage' && this.state === 'FORWARD') { this.event('blockage', 'danger', 'Motor blockage detected at 1.42 A'); this.state = 'RECOVERY_PAUSE'; setTimeout(() => { this.event('reverse', 'warning', 'Short reverse to clear the blockage'); this.stop('Blockage recovery completed'); }, 700); }
       if (this.scenario === 'sensor') this.event('sensor_fallback', 'warning', 'DS18B20 lost - protection continues on the MLX90614 IR temperature');
       if (this.scenario === 'acsfault') this.stop('Operator stop from dashboard');
@@ -153,11 +154,21 @@ class VirtualRig {
     const stall = sc === 'stall';
     this.cur = running ? (sc === 'blockage' ? 1.1 : stall ? 0.95 : 0.42 * this.volt / 12) + n : 0.01 + Math.abs(n) / 3;
     this.curf = 0.6 * this.curf + 0.4 * this.cur;
-    this.rpm = running ? (stall ? 0 : 118 * this.volt / 12 + n * 100) : 0;
-    const heat = running ? (sc === 'cooling' ? 26 : sc === 'hot' ? 40 : stall ? 20 : 7) : 0;
+    this.rpm = running ? (stall ? 0 : 1470 * this.volt / 12 + n * 100) : 0;   // motor shaft, ~24.5 Hz
+    const heat = running ? (sc === 'cooling' ? 26 : sc === 'hot' ? 40 : stall ? 20 : 7 + 9 * this.wear) : 0;
     const eq = this.amb + heat; const tau = sc === 'cooling' ? 420 : 160;
     this.temp += (eq - this.temp) * (1 - Math.exp(-1 / tau)) + n * 0.5;
-    this.vib = running ? (sc === 'vibration' ? 0.42 : 0.09) + Math.abs(n) : 0.02;
+    if (sc === 'wear' && running) this.wear = Math.min(1, this.wear + 1 / 600);   // ~10 min from new to worn
+    const sig = { runHz: Math.max(this.rpm, 60) / 60, a1: 0.035, a2: 0.008, harmonics: 0, bearing: 0, seed: this.seq };
+    if (sc === 'vibration') sig.a1 = 0.3;
+    if (sc === 'misalign') { sig.a1 = 0.08; sig.a2 = 0.12; }
+    if (sc === 'looseness') { sig.a1 = 0.09; sig.harmonics = 3; }
+    if (sc === 'bearing') sig.bearing = 0.09;
+    if (sc === 'wear') { sig.bearing = 0.11 * this.wear; sig.a1 = 0.035 + 0.05 * this.wear; }
+    if (!running) { sig.a1 = 0.002; sig.a2 = 0; sig.bearing = 0; }
+    const w = syntheticWindow(sig);
+    this.spec = computeSpectrum(w.xs, w.ys, w.zs);
+    this.vib = Math.hypot(...this.spec.bands) * 1.05 + Math.abs(n) * 0.2;
     if (running && this.temp >= L.TEMP_DANGER) this.stop('Critical motor temperature');
     if (running && this.vib >= L.VIB_DANGER) this.stop('Critical motor vibration');
     if (!this.latched) {
@@ -170,10 +181,10 @@ class VirtualRig {
       else { this.health = 'HEALTHY'; this.warning = 'None'; }
     }
     const acs = sc === 'acsfault' && !running ? 5.5 : this.curf;
-    this.line({ type: 'telemetry', device: DEVICE, firmware: 'motorguard-rig-sim-1.4', seq: ++this.seq, uptime_ms: this.up(),
+    this.line({ type: 'telemetry', device: DEVICE, firmware: 'motorguard-rig-sim-1.5', seq: ++this.seq, uptime_ms: this.up(),
       temperature: this.dsOK ? +this.temp.toFixed(2) : null, ambient: +this.amb.toFixed(1), humidity: this.hum,
       current: +(sc === 'acsfault' && !running ? 5.5 : this.cur).toFixed(3), current_filtered: +acs.toFixed(3), vibration: +this.vib.toFixed(3), ax: 0.01, ay: -0.02, az: 1.0,
-      ir_temp: +(this.temp - 0.8 + n).toFixed(2), ir_ambient: +(this.amb + 1.2).toFixed(2), bus_voltage: +this.volt.toFixed(3), ina_current: +this.cur.toFixed(3), rpm: +this.rpm.toFixed(0),
+      ir_temp: +(this.temp - 0.8 + n).toFixed(2), ir_ambient: +(this.amb + 1.2).toFixed(2), bus_voltage: +this.volt.toFixed(3), ina_current: +this.cur.toFixed(3), rpm: +this.rpm.toFixed(0), spec: this.spec,
       motor_state: this.state, health: this.health, warning: this.health === 'WARNING' ? this.warning : 'None', fault: this.health === 'DANGER' ? this.fault : 'None',
       latched: this.latched, startup_grace: grace, rpwm: running ? 1 : 0, lpwm: 0, acs_offset_mv: 1258.4,
       sensors: { dht22: true, ds18b20: this.dsOK, adxl345: true, acs712: true, mlx90614: true, ina: true, tach: true } });
