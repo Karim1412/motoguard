@@ -20,5 +20,12 @@ echo  - Keep this window open. Press Ctrl+C to stop.
 echo.
 start "" "http://127.0.0.1:3000/#live"
 set MQTT_BIND=0.0.0.0
-node --env-file-if-exists=.env scripts/server.mjs --demo --hardware %*
+rem Production when Keycloak is configured (persistent records, SSO); demo workspace otherwise.
+set MODE=--demo
+findstr /b /c:"AUTH_MODE=oidc" .env >nul 2>&1 && set MODE=
+if "%MODE%"=="" (
+  docker compose --env-file .env -f deploy/docker-compose.yml up -d >nul 2>&1
+  echo  - Keycloak single sign-on: accounts in runtime\keycloak-users.txt
+)
+node --env-file-if-exists=.env scripts/server.mjs %MODE% --hardware %*
 pause

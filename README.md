@@ -11,6 +11,10 @@ Install **Node.js 24 or later** from https://nodejs.org/. Run `npm ci` once to i
 
 **Docker:** `docker compose up --build -d`, then open the same address. The volume retains records. Docker configuration is included; the release was tested with Node directly, not a Docker daemon.
 
+## Production platform (final phase)
+
+Keycloak single sign-on with IEC 62443-style roles, manager-controlled thresholds with four-eyes approval for safety limits (pushed to and confirmed by the ESP32), a hash-chained audit trail, a learned behaviour model, trip prediction and sensor fusion. Start: `npm run keycloak:setup`, then `start-prototype.bat`. Details: [PRODUCTION.md](docs/PRODUCTION.md).
+
 ## Live prototype (ESP32 rig)
 
 Plug the ESP32 into the laptop and double-click **`start-prototype.bat`**: firmware telemetry flows USB → MQTT → dashboard (**Live rig** page) with alerts, desktop notifications, sound and operator STOP / restart. Wireless: run **`setup-wifi.bat`** once and the ESP32 publishes over Wi-Fi by itself. No hardware? Use **`start-rig-sim.bat`**. Details: [LIVE_RIG.md](docs/LIVE_RIG.md).

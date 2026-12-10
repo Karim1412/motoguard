@@ -23,3 +23,4 @@ config/hosted-members.json
 
 # local build output
 firmware/.pio/
+deploy/keycloak/import/

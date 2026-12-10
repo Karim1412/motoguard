@@ -54,8 +54,14 @@ const lan = lanAddresses();
 if (!lan.length) { console.log('  This laptop has no network address. Connect it to the Wi-Fi (or turn on Mobile Hotspot) first.'); process.exit(1); }
 console.log('  Laptop addresses the ESP32 can use as the MQTT broker:');
 lan.forEach((a, i) => console.log(`    ${i + 1}. ${a.address}   (${a.name})${a.address === '192.168.137.1' ? '  <- Windows Mobile Hotspot' : ''}`));
-const pick = Number(await ask(`  Broker address [1]: `, { fallback: '1' }));
-const host = arg('--broker') || lan[Math.min(Math.max(pick, 1), lan.length) - 1].address;
+let host = arg('--broker');
+while (!host) {
+  const answer = await ask(`  Broker address — list number or IP [1]: `, { fallback: '1' });
+  if (/^\d+$/.test(answer) && Number(answer) >= 1 && Number(answer) <= lan.length) host = lan[Number(answer) - 1].address;
+  else if (/^\d{1,3}(\.\d{1,3}){3}$/.test(answer)) host = answer;
+  else console.log(`  Type a number from 1 to ${lan.length}, or an IP address such as ${lan[0].address}.`);
+}
+console.log(`  Using broker ${host}:1883`);
 
 // 3. Wi-Fi
 console.log('\n  The ESP32 must join the SAME network as this laptop (2.4 GHz; ESP32 has no 5 GHz).');

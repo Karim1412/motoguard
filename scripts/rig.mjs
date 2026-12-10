@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 export const DEVICE = 'MG-RIG';
 export const TOPIC = `motorguard/${DEVICE}`;
-const ALLOWED = /^(PING|STOP|RESET|VERBOSE [01]|SIM (normal|cooling|blockage|sensor|vibration|hot))$/i;
+const ALLOWED = /^(PING|STOP|RESET|LIMITS|VERBOSE [01]|SET (TEMP_WARN|TEMP_DANGER|I_WARN|I_BLOCK|I_CRIT|VIB_WARN|VIB_DANGER) \d{1,3}(\.\d{1,3})?|SIM (normal|cooling|blockage|sensor|vibration|hot|sag|stall|acsfault))$/i;
 const ESP_VENDORS = ['10C4', '1A86', '0403', '303A', '067B'];
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), '[rig]', ...a);
@@ -61,6 +61,13 @@ async function startBroker(port, bind, auth = null) {
       done(null, ok);
     };
   } else if (bind !== '127.0.0.1') log('WARNING: broker reachable on the network WITHOUT a password. Run "npm run rig:wifi" to set one.');
+  // ACL: only the platform/gateway may command the rig; the rig may only publish its own topics.
+  aedes.authorizePublish = (client, packet, done) => {
+    const id = client?.id || '', t = packet.topic;
+    if (t === `${TOPIC}/cmd` && !/^motorguard-(platform|gateway)-/.test(id)) { log(`ACL: ${id} may not publish commands`); return done(new Error('not authorised')); }
+    if (/^mg-rig-/.test(id) && !t.startsWith(TOPIC + '/')) return done(new Error('not authorised'));
+    done(null);
+  };
   aedes.on('client', c => { if (/^mg-rig-/.test(c.id)) log(`ESP32 connected over Wi-Fi (${c.id})`); });
   aedes.on('clientDisconnect', c => { if (/^mg-rig-/.test(c.id)) log(`ESP32 Wi-Fi client disconnected (${c.id})`); });
   const server = net.createServer(aedes.handle);
@@ -86,10 +93,14 @@ function csvLogger(dir) {
 class VirtualRig {
   constructor(onLine) {
     this.onLine = onLine; this.seq = 0; this.ev = 0; this.t0 = Date.now();
-    this.temp = 27; this.amb = 24.5; this.hum = 48; this.cur = 0; this.curf = 0; this.vib = 0.06;
+    this.temp = 27; this.amb = 24.5; this.hum = 48; this.cur = 0; this.curf = 0; this.vib = 0.06; this.volt = 12.05; this.rpm = 0;
     this.state = 'INITIALIZING'; this.health = 'WARNING'; this.warning = 'Waiting for sensors'; this.fault = 'None';
-    this.latched = false; this.scenario = 'normal'; this.startAt = 0; this.sensorsOK = true;
-    this.line({ type: 'hello', device: DEVICE, firmware: 'motorguard-rig-sim-1.2' });
+    this.latched = false; this.scenario = 'normal'; this.startAt = 0; this.dsOK = true;
+    this.lim = { TEMP_WARN: 45, TEMP_DANGER: 60, I_WARN: 1.0, I_BLOCK: 1.3, I_CRIT: 2.0, VIB_WARN: 0.3, VIB_DANGER: 0.8 };
+    this.hard = { TEMP_WARN: [30, 70], TEMP_DANGER: [40, 80], I_WARN: [0.2, 2.5], I_BLOCK: [0.3, 3.0], I_CRIT: [0.5, 4.0], VIB_WARN: [0.1, 1.5], VIB_DANGER: [0.2, 2.0] };
+    this.line({ type: 'hello', device: DEVICE, firmware: 'motorguard-rig-sim-1.4' });
+    this.event('sensors', 'info', 'Detected: MLX90614 IR, INA219 V/I, tachometer');
+    this.limits();
     this.event('boot', 'info', 'Virtual rig ready; checking sensors');
     setTimeout(() => this.start(), 2500);
     this.timer = setInterval(() => this.step(), 1000);
@@ -98,55 +109,74 @@ class VirtualRig {
   line(o) { this.onLine(JSON.stringify(o)); }
   event(kind, severity, message) { this.line({ type: 'event', device: DEVICE, seq: ++this.ev, uptime_ms: this.up(), kind, severity, message, motor_state: this.state }); }
   ack(command, ok, message) { this.line({ type: 'ack', device: DEVICE, command, ok, message }); }
+  limits() { this.line({ type: 'limits', device: DEVICE, ...this.lim }); }
   start() { this.state = 'FORWARD'; this.startAt = Date.now(); this.event('motor_start', 'info', 'Motor running forward; 2 s startup grace'); }
   stop(reason) { if (this.state === 'STOPPED') return; this.state = 'STOPPED'; this.latched = true; this.health = 'DANGER'; this.fault = reason; this.event('emergency_stop', 'danger', reason); }
   command(cmd) {
     const c = cmd.trim().toUpperCase();
-    if (c === 'PING') return this.ack('PING', true, 'motorguard-rig-sim-1.2');
+    if (c === 'PING') return this.ack('PING', true, 'motorguard-rig-sim-1.4');
+    if (c === 'LIMITS') { this.limits(); return this.ack('LIMITS', true, 'Limits reported'); }
+    const set = c.match(/^SET ([A-Z_]+) (-?[0-9.]+)$/);
+    if (set) {
+      const [, k, v] = set; if (!this.hard[k]) return this.ack('SET', false, 'Unknown limit ' + k);
+      const val = Math.min(this.hard[k][1], Math.max(this.hard[k][0], Number(v)));
+      const next = { ...this.lim, [k]: val };
+      if (next.TEMP_WARN >= next.TEMP_DANGER || next.I_WARN >= next.I_BLOCK || next.I_BLOCK >= next.I_CRIT || next.VIB_WARN >= next.VIB_DANGER) return this.ack('SET', false, `Refused ${k}: order warning < trip violated`);
+      this.lim = next; return this.ack('SET', true, `${k}=${val.toFixed(2)}${val !== Number(v) ? ' (clamped to hard limit)' : ''}`);
+    }
     if (c === 'STOP') { this.stop('Operator stop from dashboard'); return this.ack('STOP', true, 'Motor stopped by operator'); }
     if (c === 'RESET') {
       if (!this.latched) return this.ack('RESET', false, 'Nothing to reset: no latched fault');
-      if (!this.sensorsOK) return this.ack('RESET', false, 'Refused: a required sensor is not valid');
-      if (this.temp >= 45) return this.ack('RESET', false, 'Refused: motor still above 45 C; let it cool');
+      if (this.scenario === 'acsfault') return this.ack('RESET', false, 'Refused: current present while the motor is off');
+      if (this.temp >= this.lim.TEMP_WARN) return this.ack('RESET', false, `Refused: motor still above ${this.lim.TEMP_WARN} C; let it cool`);
       this.latched = false; this.fault = 'None'; this.state = 'INITIALIZING'; this.health = 'WARNING'; this.warning = 'Operator restart';
       this.ack('RESET', true, 'Fault cleared by operator; motor restarts after sensor check');
       this.event('operator_reset', 'info', 'Operator cleared the latched fault');
       return setTimeout(() => this.start(), 1500);
     }
     if (c.startsWith('SIM ')) {
-      this.scenario = c.slice(4).toLowerCase(); this.sensorsOK = this.scenario !== 'sensor';
+      this.scenario = c.slice(4).toLowerCase(); this.dsOK = this.scenario !== 'sensor';
       if (this.scenario === 'blockage' && this.state === 'FORWARD') { this.event('blockage', 'danger', 'Motor blockage detected at 1.42 A'); this.state = 'RECOVERY_PAUSE'; setTimeout(() => { this.event('reverse', 'warning', 'Short reverse to clear the blockage'); this.stop('Blockage recovery completed'); }, 700); }
-      if (this.scenario === 'sensor' && this.state !== 'STOPPED') this.stop('DS18B20 disconnected');
+      if (this.scenario === 'sensor') this.event('sensor_fallback', 'warning', 'DS18B20 lost - protection continues on the MLX90614 IR temperature');
+      if (this.scenario === 'acsfault') this.stop('Operator stop from dashboard');
       return this.ack('SIM', true, 'Scenario ' + this.scenario);
     }
     if (c.startsWith('VERBOSE')) return this.ack('VERBOSE', true, 'Ignored in simulation');
-    this.ack('UNKNOWN', false, 'Commands: PING, STOP, RESET, VERBOSE 0|1');
+    this.ack('UNKNOWN', false, 'Commands: PING, STOP, RESET, LIMITS, SET <key> <value>, VERBOSE 0|1');
   }
   step() {
+    const sc = this.scenario, L = this.lim;
     const running = this.state === 'FORWARD';
     const grace = running && Date.now() - this.startAt < 2000;
     const n = Math.sin(this.seq / 3) * 0.01;
-    this.cur = running ? (this.scenario === 'blockage' ? 1.1 : 0.42) + n : 0.01 + Math.abs(n) / 3;
+    this.volt = sc === 'sag' ? 9.4 + n : 12.05 + n;
+    const stall = sc === 'stall';
+    this.cur = running ? (sc === 'blockage' ? 1.1 : stall ? 0.95 : 0.42 * this.volt / 12) + n : 0.01 + Math.abs(n) / 3;
     this.curf = 0.6 * this.curf + 0.4 * this.cur;
-    const heat = running ? (this.scenario === 'cooling' ? 26 : this.scenario === 'hot' ? 40 : 7) : 0;
-    const eq = this.amb + heat; const tau = this.scenario === 'cooling' ? 420 : 160;
+    this.rpm = running ? (stall ? 0 : 118 * this.volt / 12 + n * 100) : 0;
+    const heat = running ? (sc === 'cooling' ? 26 : sc === 'hot' ? 40 : stall ? 20 : 7) : 0;
+    const eq = this.amb + heat; const tau = sc === 'cooling' ? 420 : 160;
     this.temp += (eq - this.temp) * (1 - Math.exp(-1 / tau)) + n * 0.5;
-    this.vib = running ? (this.scenario === 'vibration' ? 0.42 : 0.09) + Math.abs(n) : 0.02;
-    if (running && this.temp >= 60) this.stop('Critical motor temperature');
+    this.vib = running ? (sc === 'vibration' ? 0.42 : 0.09) + Math.abs(n) : 0.02;
+    if (running && this.temp >= L.TEMP_DANGER) this.stop('Critical motor temperature');
+    if (running && this.vib >= L.VIB_DANGER) this.stop('Critical motor vibration');
     if (!this.latched) {
       if (this.state === 'INITIALIZING') { this.health = 'WARNING'; this.warning = 'Waiting for sensors'; }
       else if (grace) { this.health = 'WARNING'; this.warning = 'Motor starting - stabilizing'; }
-      else if (this.temp >= 45) { this.health = 'WARNING'; this.warning = 'High motor temperature'; }
-      else if (this.vib >= 0.3) { this.health = 'WARNING'; this.warning = 'Abnormal motor vibration'; }
+      else if (!this.dsOK) { this.health = 'WARNING'; this.warning = 'DS18B20 failed - using IR temperature'; }
+      else if (this.temp >= L.TEMP_WARN) { this.health = 'WARNING'; this.warning = 'High motor temperature'; }
+      else if (this.vib >= L.VIB_WARN) { this.health = 'WARNING'; this.warning = 'Abnormal motor vibration'; }
+      else if (this.curf >= L.I_WARN) { this.health = 'WARNING'; this.warning = 'High motor current'; }
       else { this.health = 'HEALTHY'; this.warning = 'None'; }
     }
-    const ok = this.sensorsOK;
-    this.line({ type: 'telemetry', device: DEVICE, firmware: 'motorguard-rig-sim-1.2', seq: ++this.seq, uptime_ms: this.up(),
-      temperature: ok ? +this.temp.toFixed(2) : null, ambient: +this.amb.toFixed(1), humidity: this.hum,
-      current: +this.cur.toFixed(3), current_filtered: +this.curf.toFixed(3), vibration: +this.vib.toFixed(3), ax: 0.01, ay: -0.02, az: 1.0,
+    const acs = sc === 'acsfault' && !running ? 5.5 : this.curf;
+    this.line({ type: 'telemetry', device: DEVICE, firmware: 'motorguard-rig-sim-1.4', seq: ++this.seq, uptime_ms: this.up(),
+      temperature: this.dsOK ? +this.temp.toFixed(2) : null, ambient: +this.amb.toFixed(1), humidity: this.hum,
+      current: +(sc === 'acsfault' && !running ? 5.5 : this.cur).toFixed(3), current_filtered: +acs.toFixed(3), vibration: +this.vib.toFixed(3), ax: 0.01, ay: -0.02, az: 1.0,
+      ir_temp: +(this.temp - 0.8 + n).toFixed(2), ir_ambient: +(this.amb + 1.2).toFixed(2), bus_voltage: +this.volt.toFixed(3), ina_current: +this.cur.toFixed(3), rpm: +this.rpm.toFixed(0),
       motor_state: this.state, health: this.health, warning: this.health === 'WARNING' ? this.warning : 'None', fault: this.health === 'DANGER' ? this.fault : 'None',
       latched: this.latched, startup_grace: grace, rpwm: running ? 1 : 0, lpwm: 0, acs_offset_mv: 1258.4,
-      sensors: { dht22: true, ds18b20: ok, adxl345: true, acs712: true } });
+      sensors: { dht22: true, ds18b20: this.dsOK, adxl345: true, acs712: true, mlx90614: true, ina: true, tach: true } });
   }
   close() { clearInterval(this.timer); }
 }
@@ -220,6 +250,7 @@ export async function startRig({ simulate = false, serialPath = process.env.RIG_
     else if (kind === 'event') gw.publish(`${TOPIC}/event`, line, { qos: 1 });
     else if (kind === 'ack') gw.publish(`${TOPIC}/ack`, line, { qos: 1 });
     else if (kind === 'hello') gw.publish(`${TOPIC}/hello`, line, { retain: true, qos: 1 });
+    else if (kind === 'limits') gw.publish(`${TOPIC}/limits`, line, { retain: true, qos: 1 });
   };
 
   let device;
@@ -246,6 +277,7 @@ export async function startRig({ simulate = false, serialPath = process.env.RIG_
     let lastNote = 0;
     setInterval(() => {
       store.tick();
+      for (const c of store.pendingCommands()) platform.publish(`${TOPIC}/cmd`, c, { qos: 1 }); // desired-state sync of safety limits
       for (const n of store.raw.notes.filter(x => x.n > lastNote)) platform.publish(`${TOPIC}/alert`, JSON.stringify(n), { qos: 1 });
       lastNote = store.raw.noteSeq;
     }, 1000);
