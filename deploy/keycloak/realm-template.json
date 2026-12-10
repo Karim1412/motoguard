@@ -1,0 +1,79 @@
+{
+  "realm": "motorguard",
+  "displayName": "MotorGuard",
+  "displayNameHtml": "<b>Motor</b>Guard · Industrial motor monitoring",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "passwordPolicy": "length(12) and notUsername(undefined) and upperCase(1) and lowerCase(1) and digits(1) and passwordHistory(3)",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 28800,
+  "eventsEnabled": true,
+  "eventsExpiration": 2592000,
+  "enabledEventTypes": ["LOGIN", "LOGIN_ERROR", "LOGOUT", "CODE_TO_TOKEN", "CODE_TO_TOKEN_ERROR", "REFRESH_TOKEN", "REFRESH_TOKEN_ERROR", "UPDATE_PASSWORD", "UPDATE_TOTP"],
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": true,
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "roles": {
+    "realm": [
+      { "name": "mg-admin", "description": "Administrator: users, roles and every platform function (IEC 62443 security administrator)" },
+      { "name": "mg-manager", "description": "Maintenance manager: changes thresholds, approves safety-limit changes, assigns work" },
+      { "name": "mg-engineer", "description": "Reliability engineer: analysis, digital twin, knowledge base, simulation" },
+      { "name": "mg-technician", "description": "Technician: acknowledges alerts, executes tasks, operator stop / restart" },
+      { "name": "mg-viewer", "description": "Viewer / auditor: read-only access, including the audit trail" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "motorguard-web",
+      "name": "MotorGuard platform",
+      "description": "Server-side web application (authorization code + PKCE, confidential client)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__CLIENT_SECRET__",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "redirectUris": ["__APP_URL__/auth/callback"],
+      "webOrigins": ["__APP_URL__"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "__APP_URL__/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "motorguard roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "multivalued": "true",
+            "claim.name": "mg_roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": "__USERS__"
+}

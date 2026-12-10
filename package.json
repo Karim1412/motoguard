@@ -21,13 +21,16 @@
     "rig:sim": "node --env-file-if-exists=.env scripts/server.mjs --demo --rig-sim",
     "rig:gateway": "node scripts/rig.mjs",
     "firmware:upload": "cd firmware && pio run -t upload",
-    "rig:wifi": "node --env-file-if-exists=.env scripts/rig-wifi.mjs"
+    "rig:wifi": "node --env-file-if-exists=.env scripts/rig-wifi.mjs",
+    "keycloak:setup": "node scripts/keycloak-setup.mjs",
+    "keycloak:stop": "docker compose --env-file .env -f deploy/docker-compose.yml stop"
   },
   "dependencies": {
     "@langchain/core": "1.5.1",
     "@langchain/groq": "1.3.2",
     "@langchain/textsplitters": "1.0.2",
     "aedes": "^0.51.3",
+    "jose": "^6.3.1",
     "mqtt": "^5.17.0",
     "serialport": "^13.0.0"
   },

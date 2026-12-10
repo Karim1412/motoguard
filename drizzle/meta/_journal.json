@@ -15,6 +15,13 @@
       "when": 1795998437447,
       "tag": "0001_assistant",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796900000000,
+      "tag": "0002_security",
+      "breakpoints": true
     }
   ]
 }

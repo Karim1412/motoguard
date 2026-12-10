@@ -23,7 +23,7 @@
 #include <PubSubClient.h>
 #include <Preferences.h>
 
-#define FIRMWARE_VERSION "motorguard-rig-1.3"
+#define FIRMWARE_VERSION "motorguard-rig-1.4"
 #define DEVICE_ID "MG-RIG"
 #define TOPIC_BASE "motorguard/" DEVICE_ID "/"
 
@@ -97,23 +97,55 @@ float filteredCurrent = 0.0;
 
 // ==================== CURRENT THRESHOLDS ====================
 
-const float CURRENT_WARNING = 1.00;
-const float CURRENT_BLOCKAGE = 1.30;
-const float CURRENT_CRITICAL = 2.00;
+// Safety limits: defaults below, overridden by approved values stored in NVS (SET command).
+// Every value is clamped to the HARD_* range compiled into the firmware.
+float CURRENT_WARNING = 1.00;
+float CURRENT_BLOCKAGE = 1.30;
+float CURRENT_CRITICAL = 2.00;
 const float CURRENT_MIN = 0.10;
 
 // ==================== TEMPERATURE THRESHOLDS ====================
 
-const float MOTOR_TEMP_WARNING = 45.0;
-const float MOTOR_TEMP_DANGER = 60.0;
+float MOTOR_TEMP_WARNING = 45.0;
+float MOTOR_TEMP_DANGER = 60.0;
 
 const float AMBIENT_TEMP_WARNING = 35.0;
 const float HUMIDITY_WARNING = 80.0;
 
 // ==================== VIBRATION THRESHOLDS ====================
 
-const float VIBRATION_WARNING = 0.30;
-const float VIBRATION_DANGER = 0.80;
+float VIBRATION_WARNING = 0.30;
+float VIBRATION_DANGER = 0.80;
+
+struct Limit { const char* key; float* value; float hardMin; float hardMax; };
+Limit LIMITS[] = {
+  { "TEMP_WARN",   &MOTOR_TEMP_WARNING, 30.0, 70.0 },
+  { "TEMP_DANGER", &MOTOR_TEMP_DANGER,  40.0, 80.0 },
+  { "I_WARN",      &CURRENT_WARNING,    0.20, 2.50 },
+  { "I_BLOCK",     &CURRENT_BLOCKAGE,   0.30, 3.00 },
+  { "I_CRIT",      &CURRENT_CRITICAL,   0.50, 4.00 },
+  { "VIB_WARN",    &VIBRATION_WARNING,  0.10, 1.50 },
+  { "VIB_DANGER",  &VIBRATION_DANGER,   0.20, 2.00 },
+};
+const int LIMIT_COUNT = sizeof(LIMITS) / sizeof(LIMITS[0]);
+
+// ==================== OPTIONAL PLUG-IN SENSORS (auto-detected at boot) ====================
+// MLX90614 IR thermometer (I2C 0x5A)  -> non-contact frame temperature, backup for the DS18B20
+// INA219 / INA226 (I2C 0x40)          -> 12 V bus voltage and an independent current reading
+// Hall / IR tachometer on GPIO 33      -> shaft speed (enable with TACH <pulses per rev>, USB)
+const uint8_t MLX_ADDR = 0x5A;
+const uint8_t INA_ADDR = 0x40;
+const int TACH_PIN = 33;
+bool mlxPresent = false, mlxOK = false;
+float irTemp = NAN, irAmbient = NAN;
+uint8_t inaType = 0;            // 0 none, 1 INA219, 2 INA226
+bool inaOK = false;
+float busVoltage = NAN, inaCurrent = NAN;
+uint8_t tachPPR = 0;            // 0 = no tachometer
+volatile uint32_t tachPulses = 0;
+float shaftRpm = NAN;
+unsigned long lastMlx = 0, lastIna = 0, lastTach = 0;
+bool usingIrFallback = false;
 
 // ==================== MOTOR CONFIGURATION ====================
 
@@ -144,6 +176,9 @@ float vibrationRMS = 0.0;
 
 bool dhtOK = false;
 bool dsOK = false;
+bool tempOK() { return dsOK || (mlxPresent && mlxOK); }
+// Temperature the protection acts on: contact sensor, or the IR sensor if the contact sensor failed.
+float protectTemp() { return dsOK ? motorTemp : (mlxPresent && mlxOK ? irTemp : NAN); }
 bool adxlOK = false;
 bool acsOK = false;
 
@@ -546,7 +581,7 @@ void handleBlockageRecovery() {
 
     if (now - recoveryStartTime >= REVERSE_PAUSE_MS) {
 
-      if (!acsOK || !dsOK || !adxlOK ||
+      if (!acsOK || !tempOK() || !adxlOK ||
           currentA > CURRENT_BEFORE_REVERSE) {
         emergencyStop("Unsafe conditions before reverse");
         return;
@@ -698,9 +733,20 @@ void readDS18B20() {
          motorTemp >= -55.0 &&
          motorTemp <= 125.0;
 
-  if (!dsOK) {
+  if (!dsOK && mlxPresent && mlxOK) {
+    if (!usingIrFallback) {
+      usingIrFallback = true;
+      sendEvent("sensor_fallback", "warning", "DS18B20 lost - protection continues on the MLX90614 IR temperature");
+    }
+  } else if (!dsOK) {
     emergencyStop("DS18B20 disconnected");
-  } else if (motorTemp >= MOTOR_TEMP_DANGER) {
+  } else if (usingIrFallback) {
+    usingIrFallback = false;
+    sendEvent("sensor_fallback", "info", "DS18B20 back - protection uses the contact temperature again");
+  }
+
+  float tp = protectTemp();
+  if (!isnan(tp) && tp >= MOTOR_TEMP_DANGER) {
     emergencyStop("Critical motor temperature");
   }
 
@@ -819,6 +865,164 @@ void readVibration() {
 }
 
 // ======================================================
+// OPTIONAL I2C SENSORS
+// ======================================================
+
+bool i2cProbe(uint8_t addr) {
+  Wire.beginTransmission(addr);
+  return Wire.endTransmission() == 0;
+}
+
+bool readWord(uint8_t addr, uint8_t reg, uint16_t& out, bool lsbFirst) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  uint8_t n = lsbFirst ? 3 : 2;               // MLX90614 adds a PEC byte
+  if (Wire.requestFrom(addr, n) != n) return false;
+  uint8_t a = Wire.read(), b = Wire.read();
+  if (lsbFirst) Wire.read();
+  out = lsbFirst ? (uint16_t)(a | (b << 8)) : (uint16_t)((a << 8) | b);
+  return true;
+}
+
+bool writeWord(uint8_t addr, uint8_t reg, uint16_t value) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  Wire.write(value >> 8);
+  Wire.write(value & 0xFF);
+  return Wire.endTransmission() == 0;
+}
+
+void readMlx() {
+  uint16_t obj, amb;
+  if (readWord(MLX_ADDR, 0x07, obj, true) && readWord(MLX_ADDR, 0x06, amb, true) && !(obj & 0x8000)) {
+    irTemp = obj * 0.02f - 273.15f;
+    irAmbient = amb * 0.02f - 273.15f;
+    mlxOK = irTemp > -40 && irTemp < 200;
+  } else {
+    mlxOK = false;
+  }
+}
+
+// Shunt 0.1 ohm, current LSB 0.1 mA (both INA219 and INA226 breakout defaults).
+bool initIna() {
+  if (!i2cProbe(INA_ADDR)) return false;
+  uint16_t id = 0;
+  if (readWord(INA_ADDR, 0xFE, id, false) && id == 0x5449) {
+    inaType = 2;                                   // INA226
+    writeWord(INA_ADDR, 0x00, 0x4527);             // 16 averages, 1.1 ms conversions, continuous
+    writeWord(INA_ADDR, 0x05, 512);                // CAL = 0.00512 / (0.0001 A * 0.1 ohm)
+  } else {
+    inaType = 1;                                   // INA219
+    writeWord(INA_ADDR, 0x00, 0x399F);             // 32 V range, +/-320 mV shunt, 12-bit, continuous
+    writeWord(INA_ADDR, 0x05, 4096);               // CAL = 0.04096 / (0.0001 A * 0.1 ohm)
+  }
+  return true;
+}
+
+void readIna() {
+  uint16_t bus, cur;
+  if (!readWord(INA_ADDR, 0x02, bus, false) || !readWord(INA_ADDR, 0x04, cur, false)) {
+    inaOK = false;
+    return;
+  }
+  busVoltage = inaType == 2 ? bus * 0.00125f : (bus >> 3) * 0.004f;
+  inaCurrent = (int16_t)cur * 0.0001f;
+  inaOK = busVoltage >= 0 && busVoltage < 36;
+}
+
+void IRAM_ATTR onTachPulse() { tachPulses++; }
+
+void startTach() {
+  if (tachPPR == 0) return;
+  pinMode(TACH_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(TACH_PIN), onTachPulse, FALLING);
+  lastTach = millis();
+}
+
+void readTach() {
+  unsigned long dt = millis() - lastTach;
+  if (tachPPR == 0 || dt < 1000) return;
+  noInterrupts();
+  uint32_t pulses = tachPulses;
+  tachPulses = 0;
+  interrupts();
+  lastTach = millis();
+  shaftRpm = pulses * 60000.0f / dt / tachPPR;
+}
+
+void detectSensors() {
+  mlxPresent = i2cProbe(MLX_ADDR);
+  if (mlxPresent) readMlx();
+  initIna();
+  prefs.begin("motorguard", true);
+  tachPPR = prefs.getUChar("tach", 0);
+  prefs.end();
+  startTach();
+  char msg[160];
+  snprintf(msg, sizeof(msg), "Detected: MLX90614 %s, %s, tachometer %s",
+           mlxPresent ? "yes" : "no", inaType == 2 ? "INA226" : inaType == 1 ? "INA219" : "no INA",
+           tachPPR ? "on" : "off");
+  sendEvent("sensors", "info", msg);
+}
+
+// ======================================================
+// SAFETY LIMITS (desired values come from approved thresholds)
+// ======================================================
+
+bool limitsOrdered() {
+  return MOTOR_TEMP_WARNING < MOTOR_TEMP_DANGER &&
+         CURRENT_WARNING < CURRENT_BLOCKAGE && CURRENT_BLOCKAGE < CURRENT_CRITICAL &&
+         VIBRATION_WARNING < VIBRATION_DANGER;
+}
+
+void reportLimits() {
+  char buf[360];
+  snprintf(buf, sizeof(buf),
+    "{\"type\":\"limits\",\"device\":\"" DEVICE_ID "\",\"TEMP_WARN\":%.2f,\"TEMP_DANGER\":%.2f,\"I_WARN\":%.2f,"
+    "\"I_BLOCK\":%.2f,\"I_CRIT\":%.2f,\"VIB_WARN\":%.2f,\"VIB_DANGER\":%.2f}",
+    MOTOR_TEMP_WARNING, MOTOR_TEMP_DANGER, CURRENT_WARNING, CURRENT_BLOCKAGE, CURRENT_CRITICAL,
+    VIBRATION_WARNING, VIBRATION_DANGER);
+  emit("limits", buf, true);
+}
+
+void loadLimits() {
+  prefs.begin("motorguard", true);
+  for (int i = 0; i < LIMIT_COUNT; i++) {
+    float v = prefs.getFloat(LIMITS[i].key, *LIMITS[i].value);
+    *LIMITS[i].value = constrain(v, LIMITS[i].hardMin, LIMITS[i].hardMax);
+  }
+  prefs.end();
+  if (!limitsOrdered()) {   // corrupted storage: fall back to safe defaults
+    MOTOR_TEMP_WARNING = 45; MOTOR_TEMP_DANGER = 60; CURRENT_WARNING = 1.0; CURRENT_BLOCKAGE = 1.3;
+    CURRENT_CRITICAL = 2.0; VIBRATION_WARNING = 0.3; VIBRATION_DANGER = 0.8;
+  }
+}
+
+void setLimit(const char* key, float value) {
+  for (int i = 0; i < LIMIT_COUNT; i++) {
+    if (strcasecmp(LIMITS[i].key, key) != 0) continue;
+    float old = *LIMITS[i].value;
+    float v = constrain(value, LIMITS[i].hardMin, LIMITS[i].hardMax);
+    *LIMITS[i].value = v;
+    char msg[120];
+    if (!limitsOrdered()) {
+      *LIMITS[i].value = old;
+      snprintf(msg, sizeof(msg), "Refused %s=%.2f: warning must stay below trip", LIMITS[i].key, v);
+      sendAck("SET", false, msg);
+      return;
+    }
+    prefs.begin("motorguard", false);
+    prefs.putFloat(LIMITS[i].key, v);
+    prefs.end();
+    snprintf(msg, sizeof(msg), "%s=%.2f%s", LIMITS[i].key, v, v != value ? " (clamped to hard limit)" : "");
+    sendAck("SET", true, msg);
+    return;
+  }
+  sendAck("SET", false, "Unknown limit");
+}
+
+// ======================================================
 // HEALTH DECISION MAKING
 // ======================================================
 
@@ -850,7 +1054,7 @@ void evaluateHealth() {
     healthState = WARNING;
     warningReason = "Waiting for sensors";
 
-    if (dsOK && adxlOK && acsOK && vibrationReady && currentReady) {
+    if (tempOK() && adxlOK && acsOK && vibrationReady && currentReady) {
 
       if (currentA > CURRENT_BEFORE_REVERSE) {
         emergencyStop("Unexpected current before startup");
@@ -875,7 +1079,12 @@ void evaluateHealth() {
   bool warning = false;
   warningReason = "None";
 
-  if (motorTemp >= MOTOR_TEMP_WARNING) {
+  if (usingIrFallback) {
+    warning = true;
+    warningReason = "DS18B20 failed - using IR temperature";
+  }
+
+  if (protectTemp() >= MOTOR_TEMP_WARNING) {
     warning = true;
     warningReason = "High motor temperature";
   }
@@ -942,13 +1151,15 @@ void operatorReset() {
     return;
   }
 
-  if (!dsOK || !adxlOK || !acsOK) {
+  if (!tempOK() || !adxlOK || !acsOK) {
     sendAck("RESET", false, "Refused: a required sensor is not valid");
     return;
   }
 
-  if (motorTemp >= MOTOR_TEMP_WARNING) {
-    sendAck("RESET", false, "Refused: motor still above 45 C; let it cool");
+  if (protectTemp() >= MOTOR_TEMP_WARNING) {
+    char m[80];
+    snprintf(m, sizeof(m), "Refused: motor still above %.1f C; let it cool", MOTOR_TEMP_WARNING);
+    sendAck("RESET", false, m);
     return;
   }
 
@@ -1065,6 +1276,21 @@ bool handleConfigCommand(char* line) {
     return true;
   }
 
+  if (strncasecmp(line, "TACH ", 5) == 0) {
+    int ppr = atoi(line + 5);
+    if (ppr < 0 || ppr > 64) {
+      sendAck("TACH", false, "Use: TACH <pulses per revolution 1-64>, TACH 0 = off");
+      return true;
+    }
+    prefs.begin("motorguard", false);
+    prefs.putUChar("tach", (uint8_t)ppr);
+    prefs.end();
+    tachPPR = (uint8_t)ppr;
+    if (ppr) startTach(); else detachInterrupt(digitalPinToInterrupt(TACH_PIN));
+    sendAck("TACH", true, ppr ? "Tachometer on GPIO 33 enabled" : "Tachometer disabled");
+    return true;
+  }
+
   if (strcasecmp(line, "NET") == 0) {
     netStatus();
     return true;
@@ -1086,6 +1312,24 @@ void handleCommand(char* line, bool fromNetwork) {
   }
 
   if (!fromNetwork && handleConfigCommand(line)) {
+    return;
+  }
+
+  if (strncasecmp(line, "SET ", 4) == 0) {
+    char key[16];
+    float value;
+    if (sscanf(line + 4, "%15s %f", key, &value) == 2) {
+      setLimit(key, value);
+      reportLimits();
+    } else {
+      sendAck("SET", false, "Use: SET <TEMP_WARN|TEMP_DANGER|I_WARN|I_BLOCK|I_CRIT|VIB_WARN|VIB_DANGER> <value>");
+    }
+    return;
+  }
+
+  if (strcasecmp(line, "LIMITS") == 0) {
+    reportLimits();
+    sendAck("LIMITS", true, "Limits reported");
     return;
   }
 
@@ -1145,6 +1389,12 @@ void sendTelemetry() {
   jsonNumber(y,   sizeof(y),   adxlOK ? ay : NAN, 3);
   jsonNumber(z,   sizeof(z),   adxlOK ? az : NAN, 3);
   jsonNumber(off, sizeof(off), offset, 1);
+  char irt[16], ira[16], bv[16], ic[16], rpm[16];
+  jsonNumber(irt, sizeof(irt), mlxPresent && mlxOK ? irTemp : NAN, 2);
+  jsonNumber(ira, sizeof(ira), mlxPresent && mlxOK ? irAmbient : NAN, 2);
+  jsonNumber(bv,  sizeof(bv),  inaType && inaOK ? busVoltage : NAN, 3);
+  jsonNumber(ic,  sizeof(ic),  inaType && inaOK ? inaCurrent : NAN, 4);
+  jsonNumber(rpm, sizeof(rpm), tachPPR ? shaftRpm : NAN, 0);
 
   char ipText[16];
   safeText(ipText, sizeof(ipText), netIp);
@@ -1155,12 +1405,14 @@ void sendTelemetry() {
     "\"seq\":%lu,\"uptime_ms\":%lu,"
     "\"temperature\":%s,\"ambient\":%s,\"humidity\":%s,"
     "\"current\":%s,\"current_filtered\":%s,\"vibration\":%s,\"ax\":%s,\"ay\":%s,\"az\":%s,"
+    "\"ir_temp\":%s,\"ir_ambient\":%s,\"bus_voltage\":%s,\"ina_current\":%s,\"rpm\":%s,"
     "\"motor_state\":\"%s\",\"health\":\"%s\",\"warning\":\"%s\",\"fault\":\"%s\","
     "\"latched\":%s,\"startup_grace\":%s,\"rpwm\":%d,\"lpwm\":%d,\"acs_offset_mv\":%s,"
-    "\"sensors\":{\"dht22\":%s,\"ds18b20\":%s,\"adxl345\":%s,\"acs712\":%s},"
+    "\"sensors\":{\"dht22\":%s,\"ds18b20\":%s,\"adxl345\":%s,\"acs712\":%s%s%s%s},"
     "\"net\":{\"wifi\":%s,\"mqtt\":%s,\"rssi\":%d,\"ip\":\"%s\"}}",
     telemetrySeq, millis(),
     t, amb, hum, cur, curf, vib, x, y, z,
+    irt, ira, bv, ic, rpm,
     motorStateText(), healthText(healthState),
     healthState == WARNING ? warningReason : "None",
     healthState == DANGER ? faultReason : "None",
@@ -1169,6 +1421,9 @@ void sendTelemetry() {
     digitalRead(RPWM_PIN), digitalRead(LPWM_PIN), off,
     dhtOK ? "true" : "false", dsOK ? "true" : "false",
     adxlOK ? "true" : "false", acsOK ? "true" : "false",
+    mlxPresent ? (mlxOK ? ",\"mlx90614\":true" : ",\"mlx90614\":false") : "",
+    inaType ? (inaOK ? ",\"ina\":true" : ",\"ina\":false") : "",
+    tachPPR ? ",\"tach\":true" : "",
     netWifi ? "true" : "false", netMqtt ? "true" : "false", netWifi ? netRssi : 0, ipText);
 
   emit("telemetry", buf, true);
@@ -1240,7 +1495,11 @@ void setup() {
     emergencyStop("ADXL345 not detected");
   }
 
-  if (ds18b20.getDeviceCount() == 0) {
+  loadLimits();
+  detectSensors();
+  reportLimits();
+
+  if (ds18b20.getDeviceCount() == 0 && !mlxPresent) {
     emergencyStop("DS18B20 not detected");
   }
 
@@ -1286,6 +1545,18 @@ void loop() {
       lastDHT = millis();
       readDHT22();
     }
+
+    if (mlxPresent && millis() - lastMlx >= 500) {
+      lastMlx = millis();
+      readMlx();
+    }
+
+    if (inaType && millis() - lastIna >= 250) {
+      lastIna = millis();
+      readIna();
+    }
+
+    readTach();
 
     readSerialCommands();
   }

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHandler} from '../app/service.js';
 const read=n=>JSON.parse(fs.readFileSync(new URL('../models/'+n+'.json',import.meta.url)));
-function fixture(local=true){const db=new DatabaseSync(':memory:');db.exec(fs.readFileSync(new URL('../drizzle/0000_motoguard.sql',import.meta.url),'utf8'));
+function fixture(local=true){const db=new DatabaseSync(':memory:');db.exec(fs.readFileSync(new URL('../drizzle/0000_motoguard.sql',import.meta.url),'utf8'));db.exec(fs.readFileSync(new URL('../drizzle/0002_security.sql',import.meta.url),'utf8').replaceAll('--> statement-breakpoint',''));
  function q(sql,args=[]){return {bind(...a){return q(sql,a);},async first(){return db.prepare(sql).get(...args)||null;},async all(){return {results:db.prepare(sql).all(...args)};},async run(){return {meta:{changes:Number(db.prepare(sql).run(...args).changes)}};}};}
  const handle=createHandler({html:'<html>MotoGuard</html>',models:{temperature:read('temperature'),forecast:read('forecast'),anomaly:read('anomaly')},bench:read('evidence'),hostedMembers:[{id:'owner',email:'owner@example.com',name:'Owner',role:'admin'},{id:'team',email:'team@example.com',name:'Team',role:'engineer'}]});
  let cookie='';return {db,async call(url,method='GET',data,headers={}){const r=await handle(new Request('https://mg.test'+url,{method,headers:{cookie,'content-type':'application/json',...headers},body:data===undefined?undefined:JSON.stringify(data)}),{DB:{prepare:q},LOCAL_MODE:local});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];const content=await r.text();return {status:r.status,data:content.startsWith('{')?JSON.parse(content):content};},clear(){cookie='';}};

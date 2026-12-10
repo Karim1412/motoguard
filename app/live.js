@@ -1,31 +1,54 @@
 // Live rig store: turns measured MQTT messages from the ESP32 into the same
 // motor / analysis / alert shapes the dashboard already uses, plus a
 // notification feed. Pure JavaScript, no Node-only imports.
+//
+// Intelligence layered on the firmware protection:
+//  1. Physics: first-order thermal reference T = ambient + K·I², K learned on this rig.
+//  2. Cooling loss: temperature rising with flat current (the 2024 fan-jam signature).
+//  3. Prediction: time until the trend reaches the firmware trip limit.
+//  4. Learned behaviour model: per-signal statistics of healthy running; every new sample
+//     gets a distance (σ) and the signal that drives it — explainable anomaly detection.
+//  5. Sensor fusion: redundant sensors cross-check each other (IR vs contact temperature,
+//     INA vs ACS712 current) and the redundant one takes over when the primary fails.
+//  6. Safety-limit synchronisation: desired (approved) vs reported (device) limits.
+
+import { DEFAULTS, THRESHOLDS } from './thresholds.js';
 
 export const RIG_ID = 'MG-RIG';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const finite = Number.isFinite;
 const uid = () => (globalThis.crypto?.randomUUID?.() || String(Math.random()).slice(2));
+const FW_KEYS = Object.fromEntries(THRESHOLDS.filter(t => t.fw).map(t => [t.fw, t.key]));
 
-// Rig thermal reference: first-order model, T_ref -> ambient + K * I^2.
-// K and TAU are uncalibrated defaults for the 12 V gear-motor; calibrate on healthy runs.
+// Physical constants of the rig model (not manager thresholds).
 export const RIG_CONFIG = {
-  K_C_PER_A2: 8,        // steady surface rise per A^2 (degC)
+  K_C_PER_A2: 8,        // default steady surface rise per A^2 (degC), replaced by the learned K
   TAU_S: 240,           // thermal time constant (s)
-  STALE_MS: 5000,       // no telemetry for this long -> data is stale
-  COOLING_SLOPE: 0.5,   // degC/min rise that the load does not explain
-  COOLING_HOLD_S: 15,   // seconds the condition must persist (3 x 5 s windows)
-  CURRENT_FLAT: 0.15,   // relative current change still considered "flat"
-  WARMUP_S: 180,        // ignore start-up heating for this long after each motor start
+  BASELINE_SAMPLES: 240 // seconds of healthy running learned before the behaviour model scores
 };
+
+// Behaviour-model features. floor = smallest standard deviation used, so a very
+// steady signal does not turn sensor noise into a huge score.
+const FEATURES = [
+  { key: 'current', label: 'Current', unit: 'A', floor: 0.03 },
+  { key: 'vibration', label: 'Vibration', unit: 'g', floor: 0.015 },
+  { key: 'slope', label: 'Temperature rise rate', unit: '°C/min', floor: 0.15 },
+  { key: 'rise', label: 'Temperature rise over ambient', unit: '°C', floor: 0.6 },
+  { key: 'power', label: 'Electrical power', unit: 'W', floor: 0.3 },
+  { key: 'rpm', label: 'Shaft speed', unit: 'rpm', floor: 15 },
+];
 
 export function createLiveStore({ mode = 'hardware', now = () => Date.now(), config = RIG_CONFIG } = {}) {
   const S = {
     mode, samples: [], events: [], alerts: [], notes: [], noteSeq: 0,
     gateway: { online: false, since: null, port: null, broker: null }, device: null,
     firmware: null, lastRx: 0, ref: null, refTs: null, coolingSince: null,
-    lastStatus: null, commands: [], acks: [], runSince: null, kLearned: null, steadySince: null, created: now(),
+    lastStatus: null, acks: [], runSince: null, kLearned: null, steadySince: null, created: now(),
+    T: { ...DEFAULTS }, tVersion: 1,
+    desired: null, reported: null, reportedAt: null, lastPush: 0, synced: null,
+    model: newModel(), anomalyRun: 0, disagreeT: 0, disagreeI: 0, sagActive: false,
   };
+  function newModel() { return { n: 0, mean: {}, m2: {}, count: {}, locked: false, learnedAt: null }; }
 
   function notify(level, title, body) {
     S.noteSeq += 1;
@@ -40,12 +63,48 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     return e;
   }
 
-  // ---------- analysis ----------
+  // ---------- thresholds & safety-limit sync ----------
+  function applyThresholds(values, version) {
+    const before = S.desired;
+    S.T = { ...DEFAULTS, ...values }; S.tVersion = version ?? S.tVersion;
+    S.desired = Object.fromEntries(Object.entries(FW_KEYS).map(([fw, k]) => [fw, S.T[k]]));
+    S.lastPush = 0; // push at the next opportunity
+    if (before && JSON.stringify(before) !== JSON.stringify(S.desired)) addEvent('limits_changed', 'info', `Approved safety limits v${S.tVersion} — pushing to the rig`);
+  }
+  const fwVersion = () => { const m = String(S.firmware || '').match(/(\d+)\.(\d+)/); return m ? Number(m[1]) + Number(m[2]) / 100 : 0; };
+  const supportsLimits = () => fwVersion() >= 1.04 || S.reported !== null;
+  function mismatched() {
+    if (!S.desired || !S.reported) return S.desired ? Object.keys(S.desired) : [];
+    return Object.keys(S.desired).filter(k => !finite(S.reported[k]) || Math.abs(S.reported[k] - S.desired[k]) > 1e-3);
+  }
+  function limitsStatus() {
+    const diff = mismatched();
+    return {
+      version: S.tVersion, desired: S.desired, reported: S.reported, reported_at: S.reportedAt,
+      supported: supportsLimits(), firmware: S.firmware,
+      in_sync: !!S.reported && diff.length === 0, pending: diff,
+      note: !S.firmware ? 'Rig not connected yet' : !supportsLimits() ? `Firmware ${S.firmware} enforces its built-in limits; flash firmware 1.4+ for remote limits` : diff.length ? 'Waiting for the rig to confirm the approved limits' : 'The rig confirmed the approved limits',
+    };
+  }
+  // Commands the gateway should publish now (desired-state reconciliation).
+  function pendingCommands() {
+    if (!S.desired || !linkInfo().connected || !supportsLimits()) return [];
+    const diff = mismatched();
+    if (S.reported && !diff.length) return [];
+    if (now() - S.lastPush < 8000) return [];
+    S.lastPush = now();
+    const cmds = (S.reported ? diff : Object.keys(S.desired)).map(k => `SET ${k} ${Number(S.desired[k]).toFixed(2)}`);
+    // Sent twice: a limit that would briefly cross its partner (e.g. raising both warning and trip)
+    // is refused on the first pass and accepted on the second, after its partner moved.
+    return [...cmds, ...(cmds.length > 1 ? cmds : []), 'LIMITS'];
+  }
+
+  // ---------- analysis helpers ----------
   function slopePerMin(points) {
-    const p = points.filter(s => finite(s.temperature));
+    const p = points.filter(s => finite(s.temp));
     if (p.length < 20) return null;
     const t0 = p[0].timestamp;
-    const xs = p.map(s => (s.timestamp - t0) / 60000), ys = p.map(s => s.temperature);
+    const xs = p.map(s => (s.timestamp - t0) / 60000), ys = p.map(s => s.temp);
     const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
     let num = 0, den = 0;
     for (let i = 0; i < xs.length; i++) { num += (xs[i] - mx) * (ys[i] - my); den += (xs[i] - mx) ** 2; }
@@ -53,14 +112,47 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
   }
   const meanOf = (arr, key) => { const v = arr.map(s => s[key]).filter(finite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
 
+  // Behaviour model (Welford running mean / variance per signal).
+  function learn(x) {
+    const M = S.model; M.n += 1;
+    for (const f of FEATURES) {
+      const v = x[f.key]; if (!finite(v)) continue;
+      const c = (M.count[f.key] || 0) + 1; M.count[f.key] = c;
+      const mean = M.mean[f.key] ?? 0, d = v - mean, nm = mean + d / c;
+      M.mean[f.key] = nm; M.m2[f.key] = (M.m2[f.key] || 0) + d * (v - nm);
+    }
+    if (!M.locked && M.n >= config.BASELINE_SAMPLES) {
+      M.locked = true; M.learnedAt = now();
+      addEvent('baseline_learned', 'info', `Healthy behaviour learned from ${M.n} s of running`);
+      notify('ok', 'Behaviour model ready', `Learned from ${Math.round(M.n / 60)} min of healthy running — anomaly scoring is on`);
+    }
+  }
+  function score(x) {
+    const M = S.model; if (!M.locked) return null;
+    const parts = [];
+    for (const f of FEATURES) {
+      const v = x[f.key], c = M.count[f.key] || 0; if (!finite(v) || c < 30) continue;
+      const sd = Math.max(Math.sqrt(M.m2[f.key] / (c - 1)), f.floor);
+      parts.push({ key: f.key, label: f.label, unit: f.unit, value: v, mean: M.mean[f.key], sd, z: (v - M.mean[f.key]) / sd });
+    }
+    if (!parts.length) return null;
+    parts.sort((a, b) => Math.abs(b.z) - Math.abs(a.z));
+    return { score: Math.abs(parts[0].z), parts };
+  }
+
   function analyze() {
-    const t = now(), last = S.samples.at(-1);
-    const findings = [];
+    const t = now(), last = S.samples.at(-1), T = S.T;
+    const findings = [];   // blocking: health withheld
+    const notes = [];      // non-blocking quality notes
+    const sens = last?.sensors || {};
+    const irOK = sens.mlx90614 === true && finite(last?.ir_temp);
+    const inaOK = sens.ina === true && finite(last?.ina_current);
     if (!last) findings.push({ sensor: 'timestamp', type: 'stale', reason: 'Waiting for the first rig telemetry over MQTT' });
     else {
-      if (t - S.lastRx > config.STALE_MS) findings.push({ sensor: 'timestamp', type: 'stale', reason: `No telemetry for ${Math.round((t - S.lastRx) / 1000)} s — check the Wi-Fi / USB link and the gateway` });
-      const sens = last.sensors || {};
-      if (sens.ds18b20 === false || !finite(last.temperature)) findings.push({ sensor: 'temperature', type: 'missing', reason: 'DS18B20 reading unavailable' });
+      if (t - S.lastRx > T.stale_s * 1000) findings.push({ sensor: 'timestamp', type: 'stale', reason: `No telemetry for ${Math.round((t - S.lastRx) / 1000)} s — check the Wi-Fi / USB link and the gateway` });
+      const dsBad = sens.ds18b20 === false || !finite(last.temperature);
+      if (dsBad && irOK) notes.push({ sensor: 'temperature', type: 'fallback', reason: 'DS18B20 unavailable — using the MLX90614 IR reading (redundant sensor)' });
+      else if (dsBad) findings.push({ sensor: 'temperature', type: 'missing', reason: 'DS18B20 reading unavailable' });
       if (sens.dht22 === false || !finite(last.ambient)) findings.push({ sensor: 'ambient', type: 'missing', reason: 'DHT22 reading unavailable' });
       if (sens.acs712 === false || !finite(last.current)) findings.push({ sensor: 'current', type: 'missing', reason: 'ACS712 reading unavailable' });
       if (sens.adxl345 === false || !finite(last.vibration)) findings.push({ sensor: 'vibration', type: 'missing', reason: 'ADXL345 reading unavailable' });
@@ -68,68 +160,114 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       if (finite(last.current) && last.current > 20) findings.push({ sensor: 'current', type: 'range', reason: 'Outside the ACS712-20A range' });
       const prev = S.samples.at(-2);
       if (prev && finite(prev.temperature) && finite(last.temperature) && last.timestamp - prev.timestamp <= 2500 && Math.abs(last.temperature - prev.temperature) > 4) findings.push({ sensor: 'temperature', type: 'spike', reason: 'Temperature jumped more than 4 °C in one sample' });
+      if (S.disagreeT >= 10) notes.push({ sensor: 'temperature', type: 'disagreement', reason: `IR (${last.ir_temp?.toFixed(1)} °C) and contact (${last.temperature?.toFixed(1)} °C) sensors disagree by more than ${T.sensor_disagree_c} °C` });
+      if (S.disagreeI >= 5) notes.push({ sensor: 'current', type: 'disagreement', reason: `INA (${last.ina_current?.toFixed(2)} A) and ACS712 (${last.current_filtered?.toFixed(2)} A) disagree by more than ${T.current_disagree_a} A` });
     }
-    // Sensors this rig does not have: reported, never counted against confidence.
-    const notFitted = [{ sensor: 'voltage', type: 'not fitted', reason: 'No voltage sensor on this rig' }, { sensor: 'speed', type: 'not fitted', reason: 'No tachometer on this rig' }];
+    const notFitted = [];
+    if (!(sens.ina === true)) notFitted.push({ sensor: 'voltage', type: 'not fitted', reason: 'No INA219/INA226 on the I²C bus' });
+    if (!(sens.tach === true)) notFitted.push({ sensor: 'speed', type: 'not fitted', reason: 'No tachometer configured' });
+    if (!(sens.mlx90614 === true)) notFitted.push({ sensor: 'ir_temperature', type: 'not fitted', reason: 'No MLX90614 on the I²C bus' });
     const blocking = findings.length > 0;
-    const quality = { status: blocking ? 'LIMITED' : 'VALID', score: blocking ? null : 100, findings: [...findings, ...notFitted], checked: 4 };
+    const quality = { status: blocking ? 'LIMITED' : 'VALID', score: blocking ? null : notes.length ? 80 : 100, findings: [...findings, ...notes, ...notFitted], checked: 4 + (irOK ? 1 : 0) + (inaOK ? 1 : 0) + (sens.tach ? 1 : 0) };
 
     const recent = last ? S.samples.filter(s => s.timestamp >= t - 60000) : [];
     const slope = slopePerMin(recent);
     const iNow = meanOf(S.samples.filter(s => s.timestamp >= t - 30000), 'current_filtered');
     const iBefore = meanOf(S.samples.filter(s => s.timestamp < t - 30000 && s.timestamp >= t - 90000), 'current_filtered');
     const iChange = finite(iNow) && finite(iBefore) ? Math.abs(iNow - iBefore) / Math.max(iBefore, 0.05) : null;
-    const residual = last && finite(last.temperature) && finite(S.ref) ? last.temperature - S.ref : null;
+    const temp = last?.temp;
+    const residual = finite(temp) && finite(S.ref) ? temp - S.ref : null;
 
     const running = last?.motor_state === 'FORWARD' && !last.startup_grace;
-    const warm = running && S.runSince !== null && t - S.runSince >= config.WARMUP_S * 1000;
-    const calibrated = S.kLearned !== null; // residual alarms only once K is learned on this rig
-    const coolingNow = !blocking && warm && finite(slope) && slope >= config.COOLING_SLOPE && finite(iChange) && iChange < config.CURRENT_FLAT;
+    const warm = running && S.runSince !== null && t - S.runSince >= T.warmup_s * 1000;
+    const calibrated = S.kLearned !== null;
+    const coolingNow = !blocking && warm && finite(slope) && slope >= T.cooling_slope && finite(iChange) && iChange < T.current_flat_pct / 100;
     if (coolingNow) S.coolingSince = S.coolingSince ?? t; else S.coolingSince = null;
-    const coolingConfirmed = S.coolingSince !== null && t - S.coolingSince >= config.COOLING_HOLD_S * 1000;
+    const coolingConfirmed = S.coolingSince !== null && t - S.coolingSince >= T.cooling_hold_s * 1000;
+
+    // Prediction: minutes until the trend reaches the firmware trip limit.
+    const ttl = running && finite(temp) && finite(slope) && slope > 0.05 && temp < T.temp_danger ? (T.temp_danger - temp) / slope : null;
+    const ttlWarn = running && finite(temp) && finite(slope) && slope > 0.05 && temp < T.temp_warning ? (T.temp_warning - temp) / slope : null;
+    const ttlAlert = warm && finite(ttl) && ttl <= T.ttl_alert_min; // start-up heating is excluded
+
+    // Behaviour model
+    const feat = last ? currentFeatures(last, slope) : null;
+    const anomaly = warm && !blocking && feat ? score(feat) : null;
+    if (anomaly && anomaly.score >= T.anomaly_alert) S.anomalyRun += 1; else S.anomalyRun = 0;
+    const anomalyAlert = S.anomalyRun >= 3;
+    const anomalyWatch = anomaly && anomaly.score >= T.anomaly_watch;
 
     const reasons = [], recs = [];
     const fwHealth = last?.health;
-    // Safety: current flowing while the firmware says the motor is off (short, stuck driver, or a bad sensor).
+    // Safety: current flowing while the motor is commanded off. With an INA fitted, its reading
+    // decides whether this is real current (short / stuck driver) or a faulty ACS712.
     const offStates = ['STOPPED', 'INITIALIZING', 'RECOVERY_PAUSE'];
     const offWindow = S.samples.filter(x => x.timestamp >= t - 3000);
-    const offCurrent = !!last && offWindow.length >= 2 && offWindow.every(x => offStates.includes(x.motor_state) && finite(x.current_filtered) && x.current_filtered > 0.3) && last.sensors?.acs712 !== false;
-    if (coolingConfirmed) reasons.push({ signal: 'temperature', observed: last.temperature, reference: S.ref, detail: `Temperature rising ${slope.toFixed(2)} °C/min while current is flat (±${(iChange * 100).toFixed(0)} %) — cooling loss suspected` });
-    else if (finite(slope) && slope > 0.3 && warm) reasons.push({ signal: 'temperature', observed: last.temperature, reference: S.ref, detail: `Temperature rising ${slope.toFixed(2)} °C/min` });
-    if (warm && calibrated && finite(residual) && residual > 5) reasons.push({ signal: 'temperature', observed: last.temperature, reference: S.ref, detail: `${residual.toFixed(1)} °C above the rig reference` });
-    if (last && finite(last.vibration) && last.vibration >= 0.3) reasons.push({ signal: 'vibration', observed: last.vibration, reference: 0.3, detail: 'Vibration above the firmware warning level' });
-    if (last && finite(last.current_filtered) && last.current_filtered >= 1.0) reasons.push({ signal: 'current', observed: last.current_filtered, reference: 1.0, detail: 'Current above the firmware warning level' });
-    if (offCurrent) reasons.unshift({ signal: 'current', observed: last.current_filtered, reference: 0, detail: `${last.current_filtered.toFixed(2)} A flowing while the motor is commanded OFF — possible short, stuck driver or faulty current sensor` });
+    const acsHighOff = !!last && offWindow.length >= 2 && offWindow.every(x => offStates.includes(x.motor_state) && finite(x.current_filtered) && x.current_filtered > 0.3) && sens.acs712 !== false;
+    const inaSaysZero = inaOK && Math.abs(last.ina_current) < 0.1;
+    const offCurrent = acsHighOff && !inaSaysZero;
+    const acsFault = acsHighOff && inaSaysZero;
+
+    if (offCurrent) reasons.push({ signal: 'current', observed: last.current_filtered, reference: 0, detail: `${last.current_filtered.toFixed(2)} A flowing while the motor is commanded OFF — possible short, stuck driver or faulty current sensor${inaOK ? ' (confirmed by the INA sensor)' : ''}` });
+    if (acsFault) reasons.push({ signal: 'current', observed: last.current_filtered, reference: last.ina_current, detail: `ACS712 reads ${last.current_filtered.toFixed(2)} A with the motor off but the INA reads ${last.ina_current.toFixed(2)} A — ACS712 or its divider is faulty, not the motor` });
     if (fwHealth === 'DANGER') reasons.unshift({ signal: 'firmware', observed: null, reference: null, detail: 'Protection latched: ' + (last.fault || 'fault') });
-    else if (fwHealth === 'WARNING' && last.warning && !/Waiting|starting|Operator restart/i.test(last.warning)) reasons.push({ signal: 'firmware', observed: null, reference: null, detail: 'Firmware warning: ' + last.warning });
+    if (coolingConfirmed) reasons.push({ signal: 'temperature', observed: temp, reference: S.ref, detail: `Temperature rising ${slope.toFixed(2)} °C/min while current is flat (±${(iChange * 100).toFixed(0)} %) — cooling loss suspected` });
+    else if (finite(slope) && slope > 0.3 && warm) reasons.push({ signal: 'temperature', observed: temp, reference: S.ref, detail: `Temperature rising ${slope.toFixed(2)} °C/min` });
+    if (warm && finite(ttl) && ttl <= T.ttl_alert_min * 2) reasons.push({ signal: 'prediction', observed: temp, reference: T.temp_danger, detail: `At this trend the motor reaches the ${T.temp_danger} °C trip limit in ≈ ${ttl.toFixed(1)} min` });
+    if (warm && calibrated && finite(residual) && residual > T.residual_watch) reasons.push({ signal: 'temperature', observed: temp, reference: S.ref, detail: `${residual.toFixed(1)} °C above the learned thermal model` });
+    if (anomalyWatch) { const p = anomaly.parts[0]; reasons.push({ signal: 'model', observed: p.value, reference: p.mean, detail: `Behaviour ${anomaly.score.toFixed(1)}σ from normal, driven by ${p.label.toLowerCase()} (${p.value.toFixed(p.unit === 'rpm' ? 0 : 2)} ${p.unit} vs ${p.mean.toFixed(p.unit === 'rpm' ? 0 : 2)} learned)` }); }
+    if (last && finite(last.vibration) && last.vibration >= T.vibration_warning) reasons.push({ signal: 'vibration', observed: last.vibration, reference: T.vibration_warning, detail: 'Vibration above the warning limit' });
+    if (last && finite(last.current_filtered) && running && last.current_filtered >= T.current_warning) reasons.push({ signal: 'current', observed: last.current_filtered, reference: T.current_warning, detail: 'Current above the warning limit' });
+    if (inaOK && finite(last.bus_voltage) && last.bus_voltage < T.undervoltage_v) reasons.push({ signal: 'voltage', observed: last.bus_voltage, reference: 12, detail: `Supply at ${last.bus_voltage.toFixed(2)} V (below ${T.undervoltage_v} V)` });
+    if (sens.tach === true && running && finite(last.rpm) && last.rpm < 5 && finite(last.current_filtered) && last.current_filtered > T.current_warning * 0.8) reasons.push({ signal: 'speed', observed: last.rpm, reference: null, detail: 'Shaft not turning while current flows — stall or belt jam' });
+    for (const n of notes.filter(n => n.type === 'disagreement')) reasons.push({ signal: 'sensor', observed: null, reference: null, detail: n.reason });
+    if (fwHealth === 'WARNING' && last.warning && !/Waiting|starting|Operator restart/i.test(last.warning)) reasons.push({ signal: 'firmware', observed: null, reference: null, detail: 'Firmware warning: ' + last.warning });
 
     let status;
     if (offCurrent) status = 'ALERT';
     else if (blocking) status = 'LIMITED';
-    else if (fwHealth === 'DANGER' || coolingConfirmed || (warm && calibrated && finite(residual) && residual > 10)) status = 'ALERT';
+    else if (fwHealth === 'DANGER' || coolingConfirmed || anomalyAlert || ttlAlert || (warm && calibrated && finite(residual) && residual > T.residual_alert)) status = 'ALERT';
     else if (reasons.length) status = 'WATCH';
     else status = 'NORMAL';
 
-    const thermal = clamp(Math.max(warm && calibrated && finite(residual) ? (residual - 2) / 12 : 0, warm && finite(slope) ? (slope - 0.2) / 1.5 : 0, last && finite(last.temperature) ? (last.temperature - 35) / 25 : 0), 0, 1);
-    const vibration = last && finite(last.vibration) ? clamp((last.vibration - 0.15) / 0.65, 0, 1) : 0;
-    const electrical = last && finite(last.current_filtered) ? clamp((last.current_filtered - 0.8) / 1.2, 0, 1) : 0;
-    let health = blocking ? null : Math.round(clamp(100 - 50 * thermal - 25 * vibration - 25 * electrical, 0, 100));
+    const thermal = clamp(Math.max(warm && calibrated && finite(residual) ? (residual - 2) / (T.residual_alert * 1.2) : 0, warm && finite(slope) ? (slope - 0.2) / 1.5 : 0, finite(temp) ? (temp - (T.temp_warning - 10)) / (T.temp_danger - T.temp_warning + 10) : 0), 0, 1);
+    const vibration = last && finite(last.vibration) ? clamp((last.vibration - T.vibration_warning / 2) / (T.vibration_danger - T.vibration_warning / 2), 0, 1) : 0;
+    const electrical = last && finite(last.current_filtered) && running ? clamp((last.current_filtered - T.current_warning * 0.8) / (T.current_critical - T.current_warning * 0.8), 0, 1) : 0;
+    const behaviour = anomaly ? clamp((anomaly.score - T.anomaly_watch / 2) / T.anomaly_alert, 0, 1) : 0;
+    let health = blocking ? null : Math.round(clamp(100 - 40 * thermal - 20 * vibration - 20 * electrical - 20 * behaviour, 0, 100));
     if (health !== null && fwHealth === 'DANGER') health = Math.min(health, 20);
 
-    if (offCurrent) recs.push({ code: 'safety', priority: 0, title: 'Disconnect the 12 V supply and inspect', reason: reasons[0].detail, steps: ['Unplug the 12 V supply now; the firmware can only turn the PWM pins off.', 'Touch-check the BTS7960, motor and wiring for heat (carefully).', 'Check the BTS7960 enable/PWM wiring and the ACS712 zero (motor off should read ≈ 0 A).', 'Power up again only when the off-state current is near zero.'], evidence: 'Safety rule: current must be near zero whenever the motor is commanded off.' });
+    if (offCurrent) recs.push({ code: 'safety', priority: 0, title: 'Disconnect the 12 V supply and inspect', reason: reasons.find(r => r.signal === 'current').detail, steps: ['Unplug the 12 V supply now; the firmware can only turn the PWM pins off.', 'Touch-check the BTS7960, motor and wiring for heat (carefully).', 'Check the BTS7960 enable/PWM wiring and the ACS712 zero (motor off should read ≈ 0 A).', 'Power up again only when the off-state current is near zero.'], evidence: 'Safety rule: current must be near zero whenever the motor is commanded off.' });
+    if (acsFault) recs.push({ code: 'acs', priority: 1, title: 'Repair the ACS712 current measurement', reason: reasons.find(r => r.detail.startsWith('ACS712')).detail, steps: ['Check the ACS712 5 V supply and the 10 k / 15 k divider to GPIO 34.', 'Restart the ESP32 with the motor off so the zero offset is recalibrated.', 'Until fixed, the INA reading is the trustworthy current.'], evidence: 'Sensor fusion: two independent current sensors.' });
     if (blocking) recs.push({ code: 'sensor', priority: 1, title: 'Restore measurement confidence', reason: findings.map(f => f.sensor + ': ' + f.reason).join('; '), steps: ['Check the link strip: Wi-Fi connected (or USB cable plugged in and the serial port shown).', 'Inspect the indicated sensor wiring (DS18B20 on GPIO 4, DHT22 on GPIO 13, ADXL345 on I²C, ACS712 on GPIO 34).', 'Health is withheld until every required reading is valid again.'], evidence: 'Data-quality rule on measured telemetry.' });
-    if (last?.latched) recs.push({ code: 'fault', priority: 1, title: 'Inspect, then restart from the dashboard', reason: 'Protection stopped the motor: ' + (last.fault || 'fault'), steps: ['Inspect the conveyor: belt, rollers, motor body and wiring.', 'Wait until the motor is below 45 °C and all sensors are valid.', 'Use “Operator restart” on the Live rig page; the firmware refuses it if conditions are unsafe.'], evidence: 'Firmware latched protection; restart is always a manual decision.' });
-    if (coolingConfirmed || (warm && calibrated && finite(residual) && residual > 5)) recs.push({ code: 'cooling', priority: 1, title: 'Inspect cooling and airflow', reason: reasons.find(r => r.signal === 'temperature')?.detail || 'Heating not explained by the load', steps: ['Check that the fan turns and nothing blocks the airflow.', 'Check belt tension and mechanical drag.', 'Watch the temperature slope return to zero after the intervention.'], evidence: 'Rate-of-rise with flat current; uncalibrated rig reference.' });
-    if (last && finite(last.current_filtered) && last.current_filtered >= 1.0) recs.push({ code: 'load', priority: 2, title: 'Inspect conveyor resistance', reason: `Current is ${last.current_filtered.toFixed(2)} A`, steps: ['Look for a jam, belt rubbing or a seized roller.', 'Blockage above 1.3 A triggers the firmware reverse-and-stop routine.'], evidence: 'Firmware current thresholds (1.0 A warning, 1.3 A blockage, 2.0 A critical).' });
-    if (last && finite(last.vibration) && last.vibration >= 0.3) recs.push({ code: 'vibration', priority: 2, title: 'Inspect mechanical vibration', reason: `Vibration RMS is ${last.vibration.toFixed(3)} g`, steps: ['Check roller mounting, belt alignment and loose parts.'], evidence: 'Firmware vibration thresholds (0.30 g warning, 0.80 g stop).' });
+    if (last?.latched) recs.push({ code: 'fault', priority: 1, title: 'Inspect, then restart from the dashboard', reason: 'Protection stopped the motor: ' + (last.fault || 'fault'), steps: ['Inspect the conveyor: belt, rollers, motor body and wiring.', `Wait until the motor is below ${T.temp_warning} °C and all sensors are valid.`, 'Use “Operator restart” on the Live rig page; the firmware refuses it if conditions are unsafe.'], evidence: 'Firmware latched protection; restart is always a manual decision.' });
+    if (ttlAlert) recs.push({ code: 'predict', priority: 1, title: 'Act before the trip', reason: `≈ ${ttl.toFixed(1)} min to the ${T.temp_danger} °C trip at the current trend`, steps: ['Reduce the load or stop the conveyor in a controlled way.', 'Check the fan and airflow now.', 'A controlled stop avoids an emergency trip and a latched fault.'], evidence: 'Linear trend of the last 60 s; conservative near the limit.' });
+    if (coolingConfirmed || (warm && calibrated && finite(residual) && residual > T.residual_watch)) recs.push({ code: 'cooling', priority: 1, title: 'Inspect cooling and airflow', reason: reasons.find(r => r.signal === 'temperature')?.detail || 'Heating not explained by the load', steps: ['Check that the fan turns and nothing blocks the airflow.', 'Check belt tension and mechanical drag.', 'Watch the temperature slope return to zero after the intervention.'], evidence: 'Rate-of-rise with flat current; thermal model K learned on this rig.' });
+    if (anomalyWatch && !coolingConfirmed) { const p = anomaly.parts[0]; recs.push({ code: 'model', priority: 2, title: `Investigate ${p.label.toLowerCase()}`, reason: reasons.find(r => r.signal === 'model').detail, steps: ['Compare with the learned normal value shown in the Intelligence panel.', 'Check the mechanical or electrical cause of that signal.', 'If the change is intended (new load, new belt), a manager or engineer can re-learn the baseline.'], evidence: `Behaviour model learned from ${S.model.n} s of healthy running.` }); }
+    if (last && finite(last.current_filtered) && running && last.current_filtered >= T.current_warning) recs.push({ code: 'load', priority: 2, title: 'Inspect conveyor resistance', reason: `Current is ${last.current_filtered.toFixed(2)} A`, steps: ['Look for a jam, belt rubbing or a seized roller.', `Blockage above ${T.current_blockage} A triggers the firmware reverse-and-stop routine.`], evidence: `Thresholds v${S.tVersion}: ${T.current_warning} A warning, ${T.current_blockage} A blockage, ${T.current_critical} A critical.` });
+    if (last && finite(last.vibration) && last.vibration >= T.vibration_warning) recs.push({ code: 'vibration', priority: 2, title: 'Inspect mechanical vibration', reason: `Vibration RMS is ${last.vibration.toFixed(3)} g`, steps: ['Check roller mounting, belt alignment and loose parts.'], evidence: `Thresholds v${S.tVersion}: ${T.vibration_warning} g warning, ${T.vibration_danger} g trip.` });
 
     return {
       status, health, quality, residual, expected: S.ref, slope, current_change: iChange,
-      risk: blocking ? null : Math.round(Math.max(thermal, vibration, electrical) * 100), reasons,
-      confidence: blocking ? 'Insufficient sensor confidence' : 'Measured · uncalibrated rig reference',
-      model: 'dc12v_rig_measured_v1', health_note: 'Transparent priority index on measured data, not remaining life or failure probability.',
-      recommendations: recs.sort((a, b) => a.priority - b.priority), cooling_confirmed: coolingConfirmed, off_current: offCurrent,
+      risk: blocking ? null : Math.round(Math.max(thermal, vibration, electrical, behaviour) * 100), reasons,
+      confidence: blocking ? 'Insufficient sensor confidence' : notes.length ? 'Measured · degraded redundancy' : 'Measured',
+      model: 'dc12v_rig_measured_v2', health_note: 'Transparent priority index on measured data, not remaining life or failure probability.',
+      recommendations: recs.sort((a, b) => a.priority - b.priority), cooling_confirmed: coolingConfirmed, off_current: offCurrent, acs_fault: acsFault,
       warmed_up: warm, calibrated, k_learned: S.kLearned, k_used: S.kLearned ?? config.K_C_PER_A2,
+      prediction: { ttl_trip_min: ttl, ttl_warning_min: ttlWarn, trip_limit: T.temp_danger, warning_limit: T.temp_warning, slope },
+      behaviour: { state: S.model.locked ? 'scoring' : 'learning', learned: S.model.n, target: config.BASELINE_SAMPLES, score: anomaly?.score ?? null, parts: anomaly?.parts?.slice(0, 6) || [], watch: T.anomaly_watch, alert: T.anomaly_alert, learned_at: S.model.learnedAt },
+      fusion: { ir: irOK, ina: inaOK, tach: sens.tach === true, notes },
+      thresholds_version: S.tVersion,
+    };
+  }
+
+  function currentFeatures(s, slope) {
+    const I = s.current_filtered;
+    return {
+      current: I, vibration: s.vibration, slope,
+      // independent of the learned K, so the yardstick does not move while K is learned
+      rise: finite(s.temp) && finite(s.ambient) ? s.temp - s.ambient : null,
+      power: finite(s.power) ? s.power : null, rpm: s.sensors?.tach ? s.rpm : null,
     };
   }
 
@@ -138,7 +276,7 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     const last = S.samples.at(-1);
     if (!last && now() - S.created < 15000) return; // still starting up
     if (['ALERT', 'LIMITED'].includes(a.status)) {
-      const title = a.off_current ? 'Current while the motor is off' : a.status === 'LIMITED' ? 'Measurement confidence lost' : last?.latched ? 'Protection stopped the motor' : a.cooling_confirmed ? 'Cooling loss suspected' : 'Operating deviation detected';
+      const title = a.off_current ? 'Current while the motor is off' : a.status === 'LIMITED' ? 'Measurement confidence lost' : last?.latched ? 'Protection stopped the motor' : a.cooling_confirmed ? 'Cooling loss suspected' : finite(a.prediction.ttl_trip_min) && a.prediction.ttl_trip_min <= S.T.ttl_alert_min ? 'Trip predicted soon' : S.anomalyRun >= 3 ? 'Abnormal behaviour detected' : 'Operating deviation detected';
       const reason = a.recommendations[0]?.reason || a.reasons.map(r => r.detail).join('; ');
       if (!open || open.title !== title) {
         if (open) { open.status = 'resolved'; open.resolved_at = now(); }
@@ -154,15 +292,20 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
   }
 
   // Learn the rig's own heating constant while it runs steadily and healthily:
-  // K = (T_surface - T_ambient) / I^2, averaged slowly. Makes the reference fit this motor.
+  // K = (T_surface - T_ambient) / I^2, averaged slowly.
   function learnSteadyState(sample, a) {
     const t = sample.timestamp, I = sample.current_filtered;
-    const steady = a.warmed_up && sample.health === 'HEALTHY' && !a.cooling_confirmed && finite(a.slope) && Math.abs(a.slope) < 0.1 && finite(I) && I > 0.1 && finite(sample.temperature) && finite(sample.ambient);
+    const steady = a.warmed_up && sample.health === 'HEALTHY' && !a.cooling_confirmed && finite(a.slope) && Math.abs(a.slope) < 0.1 && finite(I) && I > 0.1 && finite(sample.temp) && finite(sample.ambient);
     if (!steady) { S.steadySince = null; return; }
     S.steadySince = S.steadySince ?? t;
     if (t - S.steadySince < 60000) return;
-    const k = clamp((sample.temperature - sample.ambient) / (I * I), 0.5, 80);
+    const k = clamp((sample.temp - sample.ambient) / (I * I), 0.5, 80);
     S.kLearned = S.kLearned === null ? k : 0.98 * S.kLearned + 0.02 * k;
+  }
+  // Behaviour learning only on healthy, warmed-up, fully valid running.
+  function learnBehaviour(sample, a) {
+    if (S.model.locked) return;
+    if (a.warmed_up && a.status === 'NORMAL' && sample.health === 'HEALTHY' && a.quality.status === 'VALID') learn(currentFeatures(sample, a.slope));
   }
 
   function evaluate() {
@@ -193,7 +336,7 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       if (leaf === 'gateway') S.gateway = { ...S.gateway, ...msg };
       else S.device = { ...msg, ts: now() };
       const after = linkInfo();
-      if (before.connected !== after.connected) S.gateway.since = now();
+      if (before.connected !== after.connected) { S.gateway.since = now(); S.lastPush = 0; }
       if (before.connected && !after.connected) { addEvent('link_lost', 'warning', 'Rig link lost (USB and Wi-Fi)'); notify('warning', 'Rig disconnected', msg.note || 'Neither USB nor Wi-Fi is delivering data from the ESP32'); }
       else if (!before.connected && after.connected) { addEvent('link_up', 'info', `Rig connected via ${after.via}`); notify('ok', 'Rig connected', `ESP32 streaming over MQTT via ${after.via}`); }
       else if (before.connected && after.connected && before.via !== after.via) addEvent('link_change', 'info', `Rig link now via ${after.via}`);
@@ -206,23 +349,39 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       if (prev && finite(prev.uptime_ms) && finite(msg.uptime_ms) && msg.uptime_ms + 2000 < prev.uptime_ms) {
         addEvent('device_restart', 'warning', 'ESP32 restarted (uptime reset)');
         notify('warning', 'Rig restarted', 'The ESP32 rebooted; protection re-checks sensors and recalibrates current');
+        S.reported = null; S.lastPush = 0;
       }
       if (prev && msg.seq === prev.seq && msg.uptime_ms === prev.uptime_ms) return; // duplicate
+      const sens = msg.sensors || {};
       const sample = {
         timestamp: t, seq: msg.seq, uptime_ms: msg.uptime_ms,
         temperature: msg.temperature, ambient: msg.ambient, humidity: msg.humidity,
         current: msg.current, current_filtered: msg.current_filtered, vibration: msg.vibration,
         ax: msg.ax, ay: msg.ay, az: msg.az, motor_state: msg.motor_state, health: msg.health,
         warning: msg.warning, fault: msg.fault, latched: !!msg.latched, startup_grace: !!msg.startup_grace,
-        rpwm: msg.rpwm, lpwm: msg.lpwm, sensors: msg.sensors || {}, firmware: msg.firmware,
-        voltage: null, speed: null, source: 'measured',
+        rpwm: msg.rpwm, lpwm: msg.lpwm, sensors: sens, firmware: msg.firmware,
+        ir_temp: msg.ir_temp ?? null, ir_ambient: msg.ir_ambient ?? null, bus_voltage: msg.bus_voltage ?? null, ina_current: msg.ina_current ?? null,
+        rpm: msg.rpm ?? null, source: 'measured',
       };
+      // Redundancy: contact sensor first, IR sensor if the contact sensor fails.
+      sample.temp = finite(sample.temperature) && sens.ds18b20 !== false ? sample.temperature : sens.mlx90614 === true && finite(sample.ir_temp) ? sample.ir_temp : null;
+      sample.voltage = sens.ina === true ? sample.bus_voltage : null;
+      sample.power = sens.ina === true && finite(sample.bus_voltage) && finite(sample.ina_current) ? sample.bus_voltage * sample.ina_current : null;
+      sample.speed = sens.tach === true ? sample.rpm : null;
+      // cross-checks (counters of consecutive disagreeing samples)
+      S.disagreeT = sens.mlx90614 === true && sens.ds18b20 !== false && finite(sample.ir_temp) && finite(sample.temperature) && Math.abs(sample.ir_temp - sample.temperature) > S.T.sensor_disagree_c ? S.disagreeT + 1 : 0;
+      S.disagreeI = sens.ina === true && finite(sample.ina_current) && finite(sample.current_filtered) && Math.abs(Math.abs(sample.ina_current) - sample.current_filtered) > S.T.current_disagree_a ? S.disagreeI + 1 : 0;
+      // supply sag events (INA)
+      if (sens.ina === true && finite(sample.bus_voltage)) {
+        if (!S.sagActive && sample.bus_voltage < S.T.undervoltage_v) { S.sagActive = true; addEvent('voltage_sag', 'warning', `Supply fell to ${sample.bus_voltage.toFixed(2)} V`); notify('warning', 'Supply sag', `12 V bus at ${sample.bus_voltage.toFixed(2)} V`); }
+        else if (S.sagActive && sample.bus_voltage >= S.T.undervoltage_v + 0.3) { S.sagActive = false; addEvent('supply_restored', 'info', `Supply back to ${sample.bus_voltage.toFixed(2)} V — inspect before any restart`); }
+      }
       // thermal reference
       const amb = finite(sample.ambient) ? sample.ambient : finite(prev?.ambient) ? prev.ambient : 25;
-      const I = sample.motor_state === 'FORWARD' && finite(sample.current_filtered) ? sample.current_filtered : 0; // reference heating only from commanded running
-      if (sample.motor_state === 'FORWARD' && (prev?.motor_state !== 'FORWARD' || S.runSince === null)) S.runSince = prev ? t : t - config.WARMUP_S * 1000;
+      const I = sample.motor_state === 'FORWARD' && finite(sample.current_filtered) ? sample.current_filtered : 0;
+      if (sample.motor_state === 'FORWARD' && (prev?.motor_state !== 'FORWARD' || S.runSince === null)) S.runSince = prev ? t : t - S.T.warmup_s * 1000;
       if (sample.motor_state !== 'FORWARD') S.runSince = null;
-      if (!finite(S.ref)) S.ref = finite(sample.temperature) ? sample.temperature : amb;
+      if (!finite(S.ref)) S.ref = finite(sample.temp) ? sample.temp : amb;
       else {
         const dt = Math.max(0, (t - (S.refTs || t)) / 1000);
         const eq = amb + (S.kLearned ?? config.K_C_PER_A2) * I * I;
@@ -235,8 +394,17 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       S.samples.push(sample);
       if (S.samples.length > 3600) S.samples.splice(0, S.samples.length - 3600);
       const a = evaluate();
-      sample.a_status = a.status; sample.a_health = a.health;
+      sample.a_status = a.status; sample.a_health = a.health; sample.anomaly = a.behaviour.score;
       learnSteadyState(sample, a);
+      learnBehaviour(sample, a);
+      return;
+    }
+    if (leaf === 'limits') {
+      const before = limitsStatus().in_sync;
+      S.reported = Object.fromEntries(Object.keys(FW_KEYS).map(k => [k, Number(msg[k])]));
+      S.reportedAt = now();
+      const st = limitsStatus();
+      if (!before && st.in_sync && S.desired) { addEvent('limits_confirmed', 'info', `Rig confirmed safety limits v${S.tVersion}`); notify('ok', 'Safety limits applied on the rig', `Firmware now enforces thresholds v${S.tVersion}`); }
       return;
     }
     if (leaf === 'event') {
@@ -249,15 +417,16 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     }
     if (leaf === 'ack') {
       S.acks.unshift({ ...msg, timestamp: now() }); S.acks = S.acks.slice(0, 50);
+      const quiet = ['SET', 'LIMITS'].includes(msg.command) && msg.ok; // sync traffic: log only
       addEvent('command_' + String(msg.command || '').toLowerCase(), msg.ok ? 'info' : 'warning', `${msg.command}: ${msg.message}`);
-      notify(msg.ok ? 'ok' : 'warning', msg.ok ? `Command ${msg.command} accepted` : `Command ${msg.command} refused`, msg.message);
+      if (!quiet) notify(msg.ok ? 'ok' : 'warning', msg.ok ? `Command ${msg.command} accepted` : `Command ${msg.command} refused`, msg.message);
       return;
     }
-    if (leaf === 'hello') { S.firmware = msg.firmware; addEvent('firmware_hello', 'info', `Firmware ${msg.firmware} online`); }
+    if (leaf === 'hello') { S.firmware = msg.firmware; S.reported = null; S.lastPush = 0; addEvent('firmware_hello', 'info', `Firmware ${msg.firmware} online`); }
   }
 
   function titleFor(kind) {
-    return ({ emergency_stop: 'Emergency stop', blockage: 'Motor blockage detected', reverse: 'Clearing blockage', health: 'Health changed', calibration: 'Current sensor calibration', device_restart: 'Rig restarted' })[kind] || 'Rig event';
+    return ({ emergency_stop: 'Emergency stop', blockage: 'Motor blockage detected', reverse: 'Clearing blockage', health: 'Health changed', calibration: 'Current sensor calibration', device_restart: 'Rig restarted', sensors: 'Sensors detected' })[kind] || 'Rig event';
   }
 
   // ---------- views ----------
@@ -266,15 +435,15 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     const last = S.samples.at(-1);
     const hist = [];
     for (let i = S.samples.length - 1, lastTs = Infinity; i >= 0 && hist.length < 720; i--) {
-      const s = S.samples[i]; if (lastTs - s.timestamp >= 4900) { hist.push({ timestamp: s.timestamp, temperature: s.temperature, expected: s.expected, ambient: s.ambient, current: s.current_filtered, voltage: null, vibration: s.vibration, speed: null, status: s.a_status, health: s.a_health }); lastTs = s.timestamp; }
+      const s = S.samples[i]; if (lastTs - s.timestamp >= 4900) { hist.push({ timestamp: s.timestamp, temperature: s.temp, expected: s.expected, ambient: s.ambient, current: s.current_filtered, voltage: s.voltage, vibration: s.vibration, speed: s.speed, status: s.a_status, health: s.a_health }); lastTs = s.timestamp; }
     }
     hist.reverse();
     return {
-      id: RIG_ID, name: 'Mini-conveyor · live rig', location: 'Lab bench · USB → MQTT', profile: 'dc12v_rig_measured_v1',
+      id: RIG_ID, name: 'Mini-conveyor · live rig', location: 'Lab bench · Wi-Fi / USB → MQTT', profile: 'dc12v_rig_measured_v2',
       criticality: 'critical', scenario: 'measured', live: true, source: 'measured', mode: S.mode,
-      clock: last?.timestamp || now(), sequence: last?.seq || 0, temperature: last?.temperature ?? null, reference: S.ref,
+      clock: last?.timestamp || now(), sequence: last?.seq || 0, temperature: last?.temp ?? null, reference: S.ref,
       history: hist, persistence: 0, version: 0,
-      last: { timestamp: last?.timestamp || now(), sequence: last?.seq || 0, temperature: last?.temperature ?? null, ambient: last?.ambient ?? null, current: last?.current_filtered ?? null, voltage: null, vibration: last?.vibration ?? null, speed: null, source: 'measured' },
+      last: { timestamp: last?.timestamp || now(), sequence: last?.seq || 0, temperature: last?.temp ?? null, ambient: last?.ambient ?? null, current: last?.current_filtered ?? null, voltage: last?.voltage ?? null, vibration: last?.vibration ?? null, speed: last?.speed ?? null, source: 'measured' },
       analysis: { status: a.status, health: a.health, quality: a.quality, residual: a.residual, expected: a.expected, risk: a.risk, reasons: a.reasons, confidence: a.confidence, model: a.model, health_note: a.health_note },
       recommendations: a.recommendations,
     };
@@ -285,12 +454,13 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     const t = now(), last = S.samples.at(-1);
     return {
       mode: S.mode, motor_id: RIG_ID, server_time: t,
-      link: { ...linkInfo(), gateway: S.gateway, device: S.device, firmware: S.firmware, last_rx: S.lastRx || null, age_ms: S.lastRx ? t - S.lastRx : null, streaming: !!S.lastRx && t - S.lastRx <= config.STALE_MS },
+      link: { ...linkInfo(), gateway: S.gateway, device: S.device, firmware: S.firmware, last_rx: S.lastRx || null, age_ms: S.lastRx ? t - S.lastRx : null, streaming: !!S.lastRx && t - S.lastRx <= S.T.stale_s * 1000 },
       last: last || null, analysis: a,
-      samples: S.samples.filter(s => s.timestamp >= t - window * 1000).map(s => ({ timestamp: s.timestamp, temperature: s.temperature, expected: s.expected, ambient: s.ambient, current: s.current, current_filtered: s.current_filtered, vibration: s.vibration })),
+      samples: S.samples.filter(s => s.timestamp >= t - window * 1000).map(s => ({ timestamp: s.timestamp, temperature: s.temp, expected: s.expected, ambient: s.ambient, ir_temp: s.ir_temp, current: s.current, current_filtered: s.current_filtered, ina_current: s.ina_current, vibration: s.vibration, voltage: s.voltage, power: s.power, rpm: s.speed, anomaly: s.anomaly })),
       events: S.events.slice(0, 40), alerts: S.alerts.slice(0, 20),
       notifications: S.notes.filter(n => n.n > since), note_seq: S.noteSeq, acks: S.acks.slice(0, 5),
-      config,
+      thresholds: S.T, thresholds_version: S.tVersion, limits: limitsStatus(),
+      config: { ...config, K_LEARNED: S.kLearned },
     };
   }
 
@@ -301,7 +471,11 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     a.status = 'acknowledged'; a.acknowledged_by = by; return true;
   }
 
+  function relearn() { S.model = newModel(); S.anomalyRun = 0; S.kLearned = null; addEvent('baseline_reset', 'info', 'Behaviour baseline and thermal constant reset — learning from healthy running'); notify('ok', 'Re-learning normal behaviour', `Scoring resumes after ${Math.round(config.BASELINE_SAMPLES / 60)} min of healthy running`); }
+  const exportModel = () => ({ model: S.model, kLearned: S.kLearned });
+  function importModel(m) { if (m?.model?.locked) { S.model = m.model; S.kLearned = m.kLearned ?? null; } }
+
   function tick() { if (S.samples.length || S.gateway.online) evaluate(); }
 
-  return { ingest, motor, state, ack, tick, addEvent, notify, alerts: () => S.alerts, events: () => S.events, raw: S };
+  return { ingest, motor, state, ack, tick, addEvent, notify, applyThresholds, limitsStatus, pendingCommands, relearn, exportModel, importModel, alerts: () => S.alerts, events: () => S.events, raw: S };
 }
