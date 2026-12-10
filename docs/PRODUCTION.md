@@ -3,7 +3,7 @@
 ## Architecture
 
 ```
-ESP32 rig (firmware 1.4)                 Laptop / edge server                                   Identity
+ESP32 rig (firmware 1.5)                 Laptop / edge server                                   Identity
 ─────────────────────────                ───────────────────────────────────────────────────    ──────────────────────
 DS18B20 · DHT22 · ACS712 · ADXL345       MQTT broker (Aedes)                                    Keycloak 26 (Docker)
 + auto-detected: MLX90614 IR,   ──Wi-Fi/USB──▶ login + topic ACL ──▶ live analysis (app/live.js)   PostgreSQL 16
@@ -19,11 +19,11 @@ NVS: Wi-Fi, approved limits              SQLite: thresholds, proposals, tasks, h
 | Step | Command |
 | --- | --- |
 | 1. Identity stack (once) | `npm run keycloak:setup`. It generates the secrets into `.env`, writes the demo accounts to `runtime/keycloak-users.txt`, and starts Keycloak + PostgreSQL in Docker. |
-| 2. Firmware 1.4 | `npm run firmware:upload` (ESP32 on USB) |
+| 2. Firmware 1.5 | `npm run firmware:upload` (ESP32 on USB) |
 | 3. Wi-Fi (optional) | `setup-wifi.bat` once, plus `allow-mqtt-firewall.bat` as administrator |
 | 4. Run | `start-prototype.bat`. With `AUTH_MODE=oidc` in `.env` it runs in production mode: persistent database and single sign-on. |
 | No hardware | `start-rig-sim.bat`. The virtual rig emits the same messages, including the new sensors and fault scenarios. |
-| Checks | `npm test` (51 unit/integration tests). `node --env-file=.env tests/e2e-keycloak.mjs` (16 end-to-end checks against running Keycloak + platform). |
+| Checks | `npm test` (55 unit/integration tests). `node --env-file=.env tests/e2e-keycloak.mjs` (20 end-to-end checks against running Keycloak + platform with `--rig-sim`). |
 
 ## Identity and access (IEC 62443-3-3 mapping)
 
@@ -79,6 +79,10 @@ Every change creates a version: who made it, who approved it, why and what chang
 | Prediction | Minutes until the trend reaches the firmware trip. It alerts before the trip, so a controlled stop replaces an emergency stop. Start-up heating is excluded. |
 | Sensor fusion | IR vs contact temperature and INA vs ACS712 current are cross-checked. If the DS18B20 fails, the IR sensor takes over, **in the firmware protection as well**. If the ACS712 reads current with the motor off but the INA reads zero, the ACS712 is diagnosed as faulty instead of a short circuit being reported. |
 | Data quality | Missing, out-of-range, stale or spiking readings set the status to LIMITED and withhold the health score. |
+| Vibration signature (firmware 1.5) | The ADXL345 runs at 400 Hz through its FIFO. The ESP32 runs a 256-point FFT (Hann window, three axes) every 0.64 s and sends band energies, the top 3 peaks and a 32-bin spectrum. The platform marks 1×, 2× and 3× running speed (tachometer, or the dominant peak learned while healthy) and names the likely cause, with evidence and the action to take: **unbalance** (1× dominant), **misalignment** (2× ≥ ½ of 1×), **looseness** (3×–4× harmonics), **bearing / lubrication** (≥ 50 % of the energy above 50 Hz). The JS implementation in `app/spectrum.js` is tested against known tones. |
+| Health trend and maintenance forecast | One health point per minute of warm running (10 s in the virtual rig), kept for 7 days. A least-squares projection to the manager-set maintenance level (default 60) gives "maintenance due in ≈ N h / days", shown only when R² ≥ 0.5 and the trend is falling. It is a planning aid, not a remaining-life claim. |
+| Learning from feedback | Technicians mark each alert **Real fault** or **False alarm**. The Thresholds page shows the precision of each alert rule and, for rules below 60 % precision (at least 3 verdicts), proposes a less sensitive threshold; a manager applies it in one click. A false alarm on a behaviour alert also feeds the last minute of running into the learned normal behaviour. |
+| Assistant on live data | The assistant answers questions about MG-RIG with the live analysis as context: behaviour score and driving signal, trip prediction, vibration diagnosis, health trend, sensor fusion and threshold version. The rig is labelled as measured data. Answers need a `GROQ_API_KEY`; without one, it returns the cited sources. |
 
 ## Plug-in sensors (auto-detected, same I²C bus as the ADXL345)
 

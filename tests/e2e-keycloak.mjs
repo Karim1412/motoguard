@@ -63,6 +63,21 @@ const audit = (await mgr.api('/api/audit')).body;
 check(audit.integrity?.valid === true, `Audit hash chain valid (${audit.integrity?.entries} entries)`);
 check(audit.entries.some(e => e.action.startsWith('Approved safety-limit change')), 'Approval recorded in the audit trail');
 
+let live = null;
+for (let i = 0; i < 10 && !live?.analysis?.spectrum; i++) { live = (await mgr.api('/api/live')).body; if (!live.analysis?.spectrum) await sleep(1000); }
+check(!!live.spectrum?.bins && !!live.analysis?.spectrum, `Vibration spectrum and signature diagnosis present (${live.analysis?.spectrum?.summary})`);
+
+// Feedback loop: technician stops the rig, labels the alert, quality stats update
+await tech.api('/api/live/command', 'POST', { command: 'STOP' });
+let alert = null;
+for (let i = 0; i < 10 && !alert; i++) { await sleep(1000); alert = (await tech.api('/api/live')).body.alerts?.find(a => a.status === 'open' && /stopped the motor/.test(a.title)); }
+check(!!alert, 'Operator STOP raises a live alert');
+const fb = alert ? await tech.api('/api/alerts/feedback', 'POST', { id: alert.id, verdict: 'real' }) : { status: 0 };
+check(fb.status === 200, 'Technician labels the alert (real fault)');
+const aq = (await mgr.api('/api/alert-quality')).body;
+check(aq.rules?.some(r => r.title === alert?.title && r.real >= 1), 'Alert-quality statistics include the verdict');
+await tech.api('/api/live/command', 'POST', { command: 'RESET' });
+
 const out = await mgr.api('/api/auth/logout', 'POST', {});
 check(out.body.logout_url?.includes('/protocol/openid-connect/logout'), 'Logout returns the Keycloak end-session URL');
 check((await mgr.api('/api/snapshot')).status === 401, 'Session is gone after logout');

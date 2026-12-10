@@ -1,11 +1,12 @@
 // ===== Thresholds (manager-controlled, four-eyes for safety limits) and Audit trail =====
+let AQ = null;
 let TH = null, TH_AT = 0, TH_BUSY = false, AU = null, AU_AT = 0, AU_BUSY = false;
 const typingNow = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
 
 async function loadThresholds(force = false) {
   if (TH_BUSY || (!force && TH && Date.now() - TH_AT < 8000)) return;
   TH_BUSY = true;
-  try { TH = await api('/api/thresholds'); TH_AT = Date.now(); if (route() === 'thresholds' && !typingNow()) render(); }
+  try { [TH, AQ] = await Promise.all([api('/api/thresholds'), api('/api/alert-quality')]); TH_AT = Date.now(); if (route() === 'thresholds' && !typingNow()) render(); }
   catch (e) { toast(e.message, true); } finally { TH_BUSY = false; }
 }
 async function loadAudit(force = false) {
@@ -43,8 +44,9 @@ function thresholdsPage() {
     ${p.status === 'pending' && edit ? `<div class="buttons">${p.proposed_by.id === TH.me ? '<span class="meta">You proposed this — another manager or administrator must approve it.</span>' : `<button class="btn primary" data-thr="approve" data-id="${p.id}">Approve</button>`}<button class="btn" data-thr="reject" data-id="${p.id}">Reject</button></div><input class="th-note" id="th-note-${p.id}" placeholder="Optional comment for the decision">` : ''}</div>`;
   const proposals = `<section class="panel panel-pad"><h2>Safety-limit approvals ${pending.length ? `<span class="badge WATCH">${pending.length} pending</span>` : ''}</h2>${TH.proposals.length ? TH.proposals.slice(0, 10).map(prop).join('') : '<div class="empty">No safety-limit change proposed yet</div>'}</section>`;
   const history = `<section class="panel panel-pad"><h2>Version history</h2>${TH.history.map(h => `<div class="th-hist"><b>v${h.version}</b> <span class="meta">${date(h.at)}</span> · ${esc(h.by)}${h.approved_by ? ` · approved by ${esc(h.approved_by)}` : ''} <span class="th-cls ${h.approval?.startsWith('dual') ? 'safety' : 'advisory'}">${esc(h.approval || 'initial')}</span><div class="meta">${Object.entries(h.changes || {}).map(([k, [a, b]]) => { const d = TH.defs.find(x => x.key === k); return `${esc(d?.label || k)} ${fmtV(a, d)}→${fmtV(b, d)}`; }).join(' · ') || esc(h.reason)}</div>${h.reason && Object.keys(h.changes || {}).length ? `<div class="meta">“${esc(h.reason)}”</div>` : ''}</div>`).join('')}</section>`;
+  const quality = AQ ? `<section class="panel panel-pad"><h2>Alert quality — learned from operator feedback</h2><p class="meta">Technicians mark each alert as a real fault or a false alarm. Rules with low precision get a suggested, less sensitive threshold; false alarms on behaviour alerts also update the learned normal behaviour.</p>${AQ.rules.length ? `<div class="table-wrap"><table><thead><tr><th>Alert rule</th><th>Real</th><th>False</th><th>Precision</th><th>Suggestion</th></tr></thead><tbody>${AQ.rules.map(r => `<tr class="aq-row"><td><b>${esc(r.title)}</b></td><td class="num">${r.real}</td><td class="num">${r.false_alarm}</td><td class="num">${r.precision === null ? '—' : `<span class="${r.precision >= 0.8 ? 'good' : r.precision >= 0.6 ? '' : 'warn'}">${Math.round(r.precision * 100)} %</span>`}</td><td>${r.suggestion ? `${esc(r.suggestion.label)}: ${r.suggestion.from} → <b>${r.suggestion.to}</b> ${esc(r.suggestion.unit)}${edit ? `<div><button class="btn ghost" data-thr="suggest" data-key="${r.suggestion.key}" data-to="${r.suggestion.to}" data-reason="${esc(r.suggestion.reason)}">Apply</button></div>` : ''}` : r.judged >= 3 ? '<span class="meta">rule performing well</span>' : `<span class="meta">${3 - r.judged} more verdict(s) needed</span>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No feedback yet — mark alerts as real or false on the Live rig page</div>'}</section>` : '';
   return header('Thresholds', `Active configuration v${TH.version}. Safety limits follow the four-eyes principle (IEC 62443-3-3 SR 2.1); every change is versioned and audited.`) + syncCard +
-    `<div class="th-layout"><div>${table}${submit}</div><div>${proposals}${history}</div></div>`;
+    `<div class="th-layout"><div>${table}${submit}</div><div>${quality}${proposals}${history}</div></div>`;
 }
 
 function auditPage() {
@@ -62,6 +64,7 @@ document.addEventListener('click', async event => {
   if (!el) return;
   const kind = el.dataset.thr;
   try {
+    if (kind === 'suggest') { const r = await api('/api/thresholds', 'POST', { changes: { [el.dataset.key]: Number(el.dataset.to) }, reason: el.dataset.reason, base_version: TH.version }); toast(r.applied ? `Applied (v${r.applied.version})` : 'Submitted'); await loadThresholds(true); render(); return; }
     if (kind === 'audit-refresh') { await loadAudit(true); toast('Audit chain re-verified'); return; }
     if (kind === 'reset') { for (const d of TH.defs) { const i = document.querySelector(`[data-th="${d.key}"]`); if (i) i.value = d.def; } toast('Defaults filled in — add a reason and submit'); return; }
     if (kind === 'submit') {

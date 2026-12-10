@@ -117,7 +117,7 @@ export function createHandler({html,models,bench,hostedMembers=[],knowledge=[],r
     if(selectedMotor&&!fleet.motors.some(m=>m.id===selectedMotor))throw problem('Unknown motor');
     const history=(chat?.messages||[]).map(m=>({role:m.role,content:m.content}));
     const currentQuestion=conversationQuery(question,history);
-    const mentioned=[...new Set(question.match(/\bMG-\d+\b/ig)||[])].map(id=>id.toUpperCase()).filter(id=>fleet.motors.some(m=>m.id===id));
+    const mentioned=[...new Set(question.match(/\bMG-(?:\d+|RIG)\b/ig)||[])].map(id=>id.toUpperCase()).filter(id=>fleet.motors.some(m=>m.id===id));
     const motorId=mentioned.length===1?mentioned[0]:mentioned.length>1?'':selectedMotor;
     const wantsState=body.include_workspace===true&&body.scope!=='industry'&&(motorId||body.scope==='platform'||/\b(mg-\d+|currently|today|now|fleet|workspace|readings?|alerts?|tasks?|actuel|actuellement|mesures|alertes?|parc|taches|maintenant)\b/i.test(currentQuestion));
     const workspace=wantsState?workspaceDocument(fleet,await list(db,'task'),motorId):null;
@@ -154,6 +154,28 @@ export function createHandler({html,models,bench,hostedMembers=[],knowledge=[],r
    else if(body.action==='scenario'){const m=f.motors.find(m=>m.id===body.motor_id);if(!m||!SCENARIOS[body.scenario])throw problem('Unknown motor or scenario');m.scenario=body.scenario;if(m.scenario==='normal'){m.airflow=1;m.load=.6;}for(const e of advanceMotor(m,12))f.events.unshift({...e,id:uuid(),motor_id:m.id,motor:m.name,source:'simulated'});await audit(db,user,'Changed scenario',m.name+': '+SCENARIOS[m.scenario]);}
    else throw problem('Unknown simulation action');refreshAlerts(f);await put(db,'fleet','fleet',f,f._revision);return json({ok:true});
   }
+  if(path==='/api/alerts/feedback'&&request.method==='POST'){editor();
+   const verdict=body.verdict;if(!['real','false_alarm','unsure'].includes(verdict))throw problem('verdict must be real, false_alarm or unsure');
+   const id=text(body.id,80);let alert;
+   if(id.startsWith('live-')&&env.LIVE){alert=env.LIVE.store.alerts().find(a=>a.id===id);if(!alert)throw problem('Alert not found',404);if(alert.status==='open')env.LIVE.store.ack(id,user.name);}
+   else{const f=await initialize(db);alert=f.alerts.find(a=>a.id===id);if(!alert)throw problem('Alert not found',404);if(alert.status==='open'){alert.status='acknowledged';alert.acknowledged_by=user.name;await put(db,'fleet','fleet',f,f._revision);}}
+   if(alert.verdict)throw problem('Feedback was already given for this alert',409);
+   alert.verdict=verdict;
+   const fb={id:'fb-'+uuid(),alert_id:id,title:alert.title,motor_id:alert.motor_id,source:alert.source,verdict,note:text(body.note,500),by:user.name,role:user.role,at:now(),alert_at:alert.created_at};
+   await put(db,fb.id,'alert_feedback',fb);
+   let adapted=0;if(verdict==='false_alarm'&&id.startsWith('live-')&&/behaviour|deviation/i.test(alert.title))adapted=env.LIVE.store.absorbRecent(60);
+   await audit(db,user,'Alert feedback: '+verdict.replace('_',' '),alert.motor_id+' · '+alert.title,{note:fb.note,adapted});
+   return json({ok:true,adapted});}
+  if(path==='/api/alert-quality'&&request.method==='GET'){
+   const fbs=(await db.prepare("SELECT body FROM records WHERE kind='alert_feedback' ORDER BY updated_at DESC LIMIT 1000").all()).results.map(r=>JSON.parse(r.body));
+   const th=await thresholds.state(db);
+   const RULE={'Cooling loss suspected':['cooling_slope',1],'Abnormal behaviour detected':['anomaly_alert',1],'Trip predicted soon':['ttl_alert_min',-1],'Operating deviation detected':['residual_alert',1],'Measurement confidence lost':['stale_s',1]};
+   const defs=Object.fromEntries((await thresholds.view(db)).defs.map(d=>[d.key,d]));
+   const by={};for(const f of fbs){const k=f.title;by[k]??={title:k,real:0,false_alarm:0,unsure:0,last:0};by[k][f.verdict]++;by[k].last=Math.max(by[k].last,f.at);}
+   const rows=Object.values(by).map(r=>{const judged=r.real+r.false_alarm;const precision=judged?r.real/judged:null;let suggestion=null;const rule=RULE[r.title];
+    if(rule&&judged>=3&&precision<0.6){const [key,dir]=rule,d=defs[key],cur=th.values[key];let next=+(Math.round(Math.min(d.max,Math.max(d.min,cur*(1+0.25*dir)))/d.step)*d.step).toFixed(4);if(next!==cur)suggestion={key,label:d.label,unit:d.unit,from:cur,to:next,reason:`Feedback: ${r.false_alarm} of ${judged} "${r.title}" alerts were false alarms (precision ${Math.round(precision*100)} %) — make the rule less sensitive`};}
+    return {...r,judged,precision,suggestion};}).sort((a,b)=>b.judged-a.judged);
+   return json({rules:rows,total:fbs.length,recent:fbs.slice(0,20)});}
   if(path==='/api/alerts/ack'&&request.method==='POST'&&env.LIVE&&String(body.id||'').startsWith('live-')){editor();if(!env.LIVE.store.ack(body.id,user.name))throw problem('Alert not found',404);await audit(db,user,'Acknowledged alert','Live rig');return json({ok:true});}
   if(path==='/api/alerts/ack'&&request.method==='POST'){editor();const f=await initialize(db),a=f.alerts.find(a=>a.id===body.id);if(!a)throw problem('Alert not found',404);if(a.status==='resolved')throw problem('Alert is already resolved',409);a.status='acknowledged';a.acknowledged_by=user.name;await put(db,'fleet','fleet',f,f._revision);await audit(db,user,'Acknowledged alert',a.motor);return json({ok:true});}
   if(path==='/api/twin'&&request.method==='POST'){editor();const f=await initialize(db),m=f.motors.find(m=>m.id===body.motor_id);if(!m)throw problem('Motor not found',404);const load=Number(body.load),airflow=Number(body.airflow);if(!Number.isFinite(load)||load<.1||load>1.4||!Number.isFinite(airflow)||airflow<.1||airflow>1)throw problem('Load or airflow is outside the allowed range');if(m.analysis.quality.status!=='VALID')throw problem('Restore sensor confidence first');const twin={id:uuid(),...simulateTwin(m,{load,airflow}),created_by:user.name};if(body.save){f.twins.unshift(twin);f.twins=f.twins.slice(0,30);await put(db,'fleet','fleet',f,f._revision);await audit(db,user,'Saved intervention forecast',m.name);}return json(twin);}

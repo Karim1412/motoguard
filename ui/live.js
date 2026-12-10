@@ -95,9 +95,13 @@ function liveRig() {
     <section class="panel panel-pad"><div class="intel-head"><h2>Learned behaviour model</h2>${canRelearn ? `<button class="btn ghost" data-live="relearn" title="Forget the learned normal behaviour and learn again (e.g. after a planned change)">${LIVE_CONFIRM === 'RELEARN' ? 'Confirm re-learn' : 'Re-learn'}</button>` : ''}</div>${gauge}${parts}<div class="meta">Per-signal statistics of healthy running; the score is the largest distance from normal and names the signal behind it.</div></section>
     <section class="panel panel-pad"><h2>Predicted time to trip</h2>${ttl}<div class="meta" style="margin-top:8px">Thermal model K ${a.calibrated ? `learned: <b>${liveNum(a.k_learned, 1)} °C/A²</b>` : 'still learning (needs steady healthy running)'}</div></section>
     <section class="panel panel-pad"><h2>Sensor fusion & limits</h2>${fusion}<div class="quality-row"><span><b>Safety limits on the rig</b></span><span class="${lim.in_sync ? 'good' : 'warn'}">${lim.in_sync ? '✓ v' + lim.version : 'pending'}</span></div><div class="meta">${esc(lim.note || '')} · <a href="#thresholds">Thresholds</a></div></section>
+  </div>
+  <div class="grid intel-grid2">
+    <section class="panel panel-pad"><h2>Vibration signature <span class="meta">on-board FFT · 256 samples @ 400 Hz</span></h2>${spectrumChart(LIVE.spectrum, a.spectrum)}${specDiag(a.spectrum)}</section>
+    <section class="panel panel-pad"><h2>Health trend &amp; maintenance forecast</h2>${trendBlock(a.trend)}</section>
   </div>`;
-  const alerts = (LIVE.alerts || []).filter(x => x.status !== 'resolved');
-  const alertHtml = alerts.length ? alerts.map(x => `<div class="alert-item"><div class="alert-icon ${x.severity}">${x.severity === 'limited' ? '?' : '!'}</div><div><b>${esc(x.title)}</b><div class="meta">${esc(x.reason || '')}</div><div class="meta">${date(x.created_at)} · ${esc(x.status)}${x.acknowledged_by ? ' by ' + esc(x.acknowledged_by) : ''}</div></div>${edit && x.status === 'open' ? `<button class="btn ghost" data-live="ack" data-id="${x.id}">Acknowledge</button>` : ''}</div>`).join('') : '<div class="empty">No open alert on the rig</div>';
+  const alerts = (LIVE.alerts || []).filter(x => x.status !== 'resolved' || (x.resolved_at && Date.now() - x.resolved_at < 120000 && !x.verdict)).slice(0, 6);
+  const alertHtml = alerts.length ? alerts.map(x => `<div class="alert-item"><div class="alert-icon ${x.severity}">${x.severity === 'limited' ? '?' : '!'}</div><div><b>${esc(x.title)}</b><div class="meta">${esc(x.reason || '')}</div><div class="meta">${date(x.created_at)} · ${esc(x.status)}${x.acknowledged_by ? ' by ' + esc(x.acknowledged_by) : ''}</div></div>${edit && !x.verdict ? `<div class="fb-btns"><button class="btn ghost" data-live="fb" data-verdict="real" data-id="${x.id}" title="Confirmed fault — the rule was right">Real fault</button><button class="btn ghost" data-live="fb" data-verdict="false_alarm" data-id="${x.id}" title="Nothing wrong — teaches the system">False alarm</button></div>` : x.verdict ? `<span class="meta">${x.verdict === 'real' ? '✓ confirmed fault' : 'false alarm'}</span>` : ''}</div>`).join('') : '<div class="empty">No open alert on the rig</div>';
   const recs = (a.recommendations || []).map(r => `<div class="live-rec"><b>${esc(r.title)}</b><div class="meta">${esc(r.reason)}</div><ol>${r.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol><div class="meta"><i>${esc(r.evidence)}</i></div></div>`).join('') || '<div class="empty">No inspection suggested right now.</div>';
   const events = (LIVE.events || []).slice(0, 25).map(e => `<div class="live-event ${esc(e.severity)}"><span class="meta">${new Date(e.timestamp).toLocaleTimeString()}</span><b>${esc(String(e.kind).replaceAll('_', ' '))}</b><span>${esc(e.message)}</span></div>`).join('') || '<div class="empty">No events yet</div>';
 
@@ -106,7 +110,7 @@ function liveRig() {
   const sensorRows = [['DS18B20', 'Motor surface temperature', sens.ds18b20], ['DHT22', 'Ambient temperature / humidity', sens.dht22], ['ACS712', 'Motor current', sens.acs712], ['ADXL345', 'Vibration', sens.adxl345], ['MLX90614', sens.mlx90614 === undefined ? 'IR frame temperature — not fitted' : 'IR frame temperature', sens.mlx90614 ?? null], ['INA219/226', sens.ina === undefined ? 'Bus voltage & current — not fitted' : 'Bus voltage & current', sens.ina ?? null], ['Tachometer', sens.tach === undefined ? 'Shaft speed — not fitted' : 'Shaft speed', sens.tach ?? null]]
     .map(([n, d, ok]) => `<div class="quality-row"><span><b>${n}</b> <span class="meta">${d}</span></span><span class="${ok === true ? 'good' : ok === false ? 'warn' : 'meta'}">${ok === true ? 'Valid' : ok === false ? 'Fault' : '—'}</span></div>`).join('');
 
-  const simBox = sim && edit ? `<section class="panel panel-pad"><h2>Virtual rig scenarios</h2><p class="meta">Only in --rig-sim mode: injects the same faults the real rig produces.</p><div class="buttons">${[['normal', 'Normal'], ['cooling', 'Cooling loss (fan blocked)'], ['blockage', 'Belt blockage'], ['vibration', 'Vibration'], ['sensor', 'Unplug DS18B20 (IR takes over)'], ['hot', 'Overheat'], ['sag', 'Supply sag'], ['stall', 'Shaft stall'], ['acsfault', 'Faulty current sensor']].map(([k, n]) => `<button class="btn" data-live="cmd" data-cmd="SIM ${k}">${n}</button>`).join('')}</div></section>` : '';
+  const simBox = sim && edit ? `<section class="panel panel-pad"><h2>Virtual rig scenarios</h2><p class="meta">Only in --rig-sim mode: injects the same faults the real rig produces.</p><div class="buttons">${[['normal', 'Normal'], ['cooling', 'Cooling loss (fan blocked)'], ['blockage', 'Belt blockage'], ['vibration', 'Unbalance'], ['sensor', 'Unplug DS18B20 (IR takes over)'], ['hot', 'Overheat'], ['sag', 'Supply sag'], ['stall', 'Shaft stall'], ['acsfault', 'Faulty current sensor'], ['misalign', 'Misalignment'], ['looseness', 'Looseness'], ['bearing', 'Bearing wear'], ['wear', 'Gradual wear (trend)']].map(([k, n]) => `<button class="btn" data-live="cmd" data-cmd="SIM ${k}">${n}</button>`).join('')}</div></section>` : '';
 
   return header('Live rig', 'Real measurements from the 12 V conveyor · ESP32 → Wi-Fi or USB → MQTT → MotorGuard', buttons) + strip + hero +
     `<div class="live-tiles">${tiles}</div>` + intel + charts +
@@ -114,6 +118,28 @@ function liveRig() {
     `<div class="grid overview-grid"><section class="panel panel-pad"><h2>Event log</h2><div class="live-events">${events}</div></section><section class="panel panel-pad"><h2>Sensor integrity</h2><p class="meta">${q.status === 'VALID' ? 'All required readings valid.' : 'Health is withheld: ' + esc(q.findings.filter(f => f.type !== 'not fitted').map(f => f.reason).join('; '))}</p>${sensorRows}
       <h2 style="margin-top:18px">MQTT topics</h2><div class="live-topics">${['telemetry', 'event', 'ack', 'limits', 'gateway', 'link', 'cmd', 'alert'].map(t => `<code>motorguard/MG-RIG/${t}</code>`).join('')}</div></section></div>` + simBox +
     `<p class="meta">Thresholds v${LIVE.thresholds_version ?? '—'} are managed on the <a href="#thresholds">Thresholds</a> page. Expected temperature: T = ambient + K·I² (τ = ${LIVE.config?.TAU_S} s), K learned on this rig. Restart is always an operator decision; the firmware refuses it while unsafe.</p>`;
+}
+
+function spectrumChart(spec, diag) {
+  if (!spec?.bins?.length) return '<div class="empty">Waiting for the first spectrum (firmware 1.5+)</div>';
+  const W = 860, H = 190, L = 44, B = 26, T = 10, bins = spec.bins, max = Math.max(...bins, 20), bw = (W - L - 10) / bins.length, df = spec.fs / spec.n * 4;
+  let svg = `<svg class="live-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Vibration spectrum">`;
+  for (let i = 0; i <= 3; i++) { const y = T + (H - T - B) * i / 3; svg += `<line class="chart-grid" x1="${L}" x2="${W - 10}" y1="${y}" y2="${y}"/><text class="live-axis" x="${L - 6}" y="${y + 4}" text-anchor="end">${Math.round(max * (1 - i / 3))}</text>`; }
+  bins.forEach((v, i) => { const h = (H - T - B) * v / max, f = (i + 0.5) * df; svg += `<rect x="${L + i * bw + 1}" y="${H - B - h}" width="${bw - 2}" height="${h}" fill="${f >= 50 ? '#be185d' : f >= 10 ? '#167c6c' : '#94a3b8'}" rx="1.5"><title>${(i * df).toFixed(0)}–${((i + 1) * df).toFixed(0)} Hz: ${v} mg</title></rect>`; });
+  if (diag?.run_hz) [1, 2, 3].forEach(k => { const f = diag.run_hz * k; if (f < spec.fs / 2) { const x = L + f / df * bw; svg += `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" stroke="#af741f" stroke-dasharray="3 3"/><text class="live-axis" x="${x + 3}" y="${T + 10}" fill="#af741f">${k}×</text>`; } });
+  for (let f = 0; f <= 200; f += 50) svg += `<text class="live-axis" x="${L + f / df * bw}" y="${H - 8}" text-anchor="middle">${f} Hz</text>`;
+  return svg + '</svg><div class="chart-legend"><span><i style="background:#94a3b8"></i>&lt; 10 Hz</span><span><i style="background:#167c6c"></i>10–50 Hz</span><span><i style="background:#be185d"></i>&gt; 50 Hz (bearing band)</span><span>amplitude in mg · dashed: 1×, 2×, 3× running speed</span></div>';
+}
+function specDiag(d) {
+  if (!d) return '';
+  const head = `<div class="spec-sum ${d.elevated && d.findings.length ? 'warn' : 'ok'}"><b>${esc(d.summary)}</b> <span class="meta">running speed ${d.run_hz ? d.run_hz.toFixed(1) + ' Hz (' + esc(d.run_source) + ')' : 'unknown — learned after healthy running'}</span></div>`;
+  return head + (d.elevated ? d.findings.map(f => `<div class="quality-row"><span><b>${esc(f.label)}</b> <span class="meta">${esc(f.evidence)}</span></span><span class="warn">${Math.round(f.confidence * 100)} %</span></div>`).join('') : '');
+}
+function trendBlock(tr) {
+  if (!tr) return '<div class="empty">No data</div>';
+  const pts = (tr.points || []).map(p => ({ timestamp: p.t, health: p.health }));
+  const eta = Number.isFinite(tr.eta_h) ? `<div class="intel-score warn">${tr.eta_h < 1 ? Math.round(tr.eta_h * 60) + '<small> min</small>' : tr.eta_h < 48 ? tr.eta_h.toFixed(1) + '<small> h</small>' : (tr.eta_h / 24).toFixed(1) + '<small> days</small>'}</div><div class="meta">until health reaches the maintenance level ${tr.threshold} · ${tr.slope_per_h.toFixed(2)} points/h · R² ${tr.r2.toFixed(2)}</div>` : `<div class="intel-score ok">${tr.n >= 8 ? 'No maintenance due' : 'Collecting'}</div><div class="meta">${esc(tr.note)}</div>`;
+  return eta + (pts.length >= 2 ? liveChart(pts, [{ key: 'health', label: `Health index (${tr.bucket_s}-s points of warm running)`, color: '#167c6c' }], { unit: '', digits: 0, refLines: [{ value: tr.threshold, label: 'maintenance level', color: '#b74b3b' }] }) : '') + '<div class="meta">Least-squares projection of the health index — a planning aid, not a remaining-life guarantee.</div>';
 }
 
 // ---------- notifications ----------
@@ -167,6 +193,7 @@ document.addEventListener('click', async event => {
       } else toast('Live rig alerts muted');
       render(); return;
     }
+    if (kind === 'fb') { const r = await api('/api/alerts/feedback', 'POST', { id: el.dataset.id, verdict: el.dataset.verdict }); toast(el.dataset.verdict === 'real' ? 'Confirmed — counted as a correct alert' : r.adapted ? `Recorded as a false alarm — normal behaviour updated with ${r.adapted} s` : 'Recorded as a false alarm'); await livePoll(); return; }
     if (kind === 'ack') { await api('/api/alerts/ack', 'POST', { id: el.dataset.id }); toast('Alert acknowledged'); await livePoll(); return; }
     if (kind === 'relearn') { if (LIVE_CONFIRM !== 'RELEARN') { LIVE_CONFIRM = 'RELEARN'; clearTimeout(LIVE_CONFIRM_TIMER); LIVE_CONFIRM_TIMER = setTimeout(() => { LIVE_CONFIRM = null; render(); }, 4000); render(); return; } LIVE_CONFIRM = null; await api('/api/live/baseline', 'POST', { action: 'relearn' }); toast('Re-learning normal behaviour'); await livePoll(); return; }
     if (kind === 'cmd') {
