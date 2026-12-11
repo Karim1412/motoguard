@@ -60,11 +60,15 @@ function near(spec, f) {
   return Math.max(0, ...spec.top.filter(([pf, a]) => a > 0 && Math.abs(pf - f) <= tol).map(([, a]) => a));
 }
 
+export const ABS_ELEVATED_G = 0.12;
+
 export function diagnose(spec, { runHz = null, runSource = 'unknown', baselineRms = null } = {}) {
   if (!spec || !Array.isArray(spec.bands)) return null;
   const [low, mid, high] = spec.bands, total = Math.hypot(low, mid, high) || 1e-9;
   const out = { run_hz: runHz, run_source: runSource, total_g: total, high_share: high / total, components: null, findings: [], summary: '' };
-  const elevated = baselineRms ? total >= baselineRms * 1.6 : true;
+  // Relative to learned healthy running; before a baseline exists only clearly high vibration counts
+  // (otherwise the watch state would keep the behaviour model from ever learning).
+  const elevated = baselineRms ? total >= baselineRms * 1.6 : total >= ABS_ELEVATED_G;
   if (runHz > 0) {
     const a1 = near(spec, runHz), a2 = near(spec, 2 * runHz), a3 = Math.max(near(spec, 3 * runHz), near(spec, 4 * runHz));
     out.components = { x1: a1, x2: a2, x3plus: a3 };

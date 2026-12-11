@@ -92,13 +92,17 @@ function liveRig() {
   const ttl = Number.isFinite(pr.ttl_trip_min) ? `<div class="intel-score ${pr.ttl_trip_min <= (TL.ttl_alert_min ?? 10) ? 'bad' : 'warn'}">${pr.ttl_trip_min < 100 ? pr.ttl_trip_min.toFixed(1) : '>99'}<small> min</small></div><div class="meta">until ${pr.trip_limit} °C trip at ${liveNum(pr.slope, 2)} °C/min${Number.isFinite(pr.ttl_warning_min) ? ` · warning in ${pr.ttl_warning_min.toFixed(1)} min` : ''}</div>` : `<div class="intel-score ok">Stable</div><div class="meta">No rising trend toward the ${pr.trip_limit ?? 60} °C trip</div>`;
   const fusion = [['IR ↔ contact temperature', fu.ir], ['INA ↔ ACS712 current', fu.ina], ['Tachometer', fu.tach]].map(([n, on]) => `<div class="quality-row"><span>${n}</span><span class="${on ? 'good' : 'meta'}">${on ? 'cross-checking' : 'sensor not fitted'}</span></div>`).join('') + (fu.notes || []).map(n => `<div class="explanation">${esc(n.reason)}</div>`).join('');
   const intel = `<div class="grid intel-grid">
-    <section class="panel panel-pad"><div class="intel-head"><h2>Learned behaviour model</h2>${canRelearn ? `<button class="btn ghost" data-live="relearn" title="Forget the learned normal behaviour and learn again (e.g. after a planned change)">${LIVE_CONFIRM === 'RELEARN' ? 'Confirm re-learn' : 'Re-learn'}</button>` : ''}</div>${gauge}${parts}<div class="meta">Per-signal statistics of healthy running; the score is the largest distance from normal and names the signal behind it.</div></section>
+    <section class="panel panel-pad"><div class="intel-head"><h2>Learned behaviour model</h2>${canRelearn ? `<button class="btn ghost" data-live="relearn" title="Forget the learned normal behaviour and learn again (e.g. after a planned change)">${LIVE_CONFIRM === 'RELEARN' ? 'Confirm re-learn' : 'Re-learn'}</button>` : ''}</div>${gauge}${parts}${relBlock(a.relations)}<div class="meta">Per-signal statistics plus the joint (covariance) model of healthy running; the score is the largest distance from normal and names the signal behind it.</div></section>
     <section class="panel panel-pad"><h2>Predicted time to trip</h2>${ttl}<div class="meta" style="margin-top:8px">Thermal model K ${a.calibrated ? `learned: <b>${liveNum(a.k_learned, 1)} °C/A²</b>` : 'still learning (needs steady healthy running)'}</div></section>
     <section class="panel panel-pad"><h2>Sensor fusion & limits</h2>${fusion}<div class="quality-row"><span><b>Safety limits on the rig</b></span><span class="${lim.in_sync ? 'good' : 'warn'}">${lim.in_sync ? '✓ v' + lim.version : 'pending'}</span></div><div class="meta">${esc(lim.note || '')} · <a href="#thresholds">Thresholds</a></div></section>
   </div>
   <div class="grid intel-grid2">
     <section class="panel panel-pad"><h2>Vibration signature <span class="meta">on-board FFT · 256 samples @ 400 Hz</span></h2>${spectrumChart(LIVE.spectrum, a.spectrum)}${specDiag(a.spectrum)}</section>
     <section class="panel panel-pad"><h2>Health trend &amp; maintenance forecast</h2>${trendBlock(a.trend)}</section>
+  </div>
+  <div class="grid intel-grid2">
+    <section class="panel panel-pad"><h2>Duty cycle <span class="meta">load / unload model · leak &amp; short-cycling</span></h2>${dutyBlock(a.duty)}</section>
+    <section class="panel panel-pad"><h2>Energy &amp; cost <span class="meta">baseline per load state</span></h2>${energyBlock(a.duty, TL)}</section>
   </div>`;
   const alerts = (LIVE.alerts || []).filter(x => x.status !== 'resolved' || (x.resolved_at && Date.now() - x.resolved_at < 120000 && !x.verdict)).slice(0, 6);
   const alertHtml = alerts.length ? alerts.map(x => `<div class="alert-item"><div class="alert-icon ${x.severity}">${x.severity === 'limited' ? '?' : '!'}</div><div><b>${esc(x.title)}</b><div class="meta">${esc(x.reason || '')}</div><div class="meta">${date(x.created_at)} · ${esc(x.status)}${x.acknowledged_by ? ' by ' + esc(x.acknowledged_by) : ''}</div></div>${edit && !x.verdict ? `<div class="fb-btns"><button class="btn ghost" data-live="fb" data-verdict="real" data-id="${x.id}" title="Confirmed fault — the rule was right">Real fault</button><button class="btn ghost" data-live="fb" data-verdict="false_alarm" data-id="${x.id}" title="Nothing wrong — teaches the system">False alarm</button></div>` : x.verdict ? `<span class="meta">${x.verdict === 'real' ? '✓ confirmed fault' : 'false alarm'}</span>` : ''}</div>`).join('') : '<div class="empty">No open alert on the rig</div>';
@@ -110,7 +114,7 @@ function liveRig() {
   const sensorRows = [['DS18B20', 'Motor surface temperature', sens.ds18b20], ['DHT22', 'Ambient temperature / humidity', sens.dht22], ['ACS712', 'Motor current', sens.acs712], ['ADXL345', 'Vibration', sens.adxl345], ['MLX90614', sens.mlx90614 === undefined ? 'IR frame temperature — not fitted' : 'IR frame temperature', sens.mlx90614 ?? null], ['INA219/226', sens.ina === undefined ? 'Bus voltage & current — not fitted' : 'Bus voltage & current', sens.ina ?? null], ['Tachometer', sens.tach === undefined ? 'Shaft speed — not fitted' : 'Shaft speed', sens.tach ?? null]]
     .map(([n, d, ok]) => `<div class="quality-row"><span><b>${n}</b> <span class="meta">${d}</span></span><span class="${ok === true ? 'good' : ok === false ? 'warn' : 'meta'}">${ok === true ? 'Valid' : ok === false ? 'Fault' : '—'}</span></div>`).join('');
 
-  const simBox = sim && edit ? `<section class="panel panel-pad"><h2>Virtual rig scenarios</h2><p class="meta">Only in --rig-sim mode: injects the same faults the real rig produces.</p><div class="buttons">${[['normal', 'Normal'], ['cooling', 'Cooling loss (fan blocked)'], ['blockage', 'Belt blockage'], ['vibration', 'Unbalance'], ['sensor', 'Unplug DS18B20 (IR takes over)'], ['hot', 'Overheat'], ['sag', 'Supply sag'], ['stall', 'Shaft stall'], ['acsfault', 'Faulty current sensor'], ['misalign', 'Misalignment'], ['looseness', 'Looseness'], ['bearing', 'Bearing wear'], ['wear', 'Gradual wear (trend)']].map(([k, n]) => `<button class="btn" data-live="cmd" data-cmd="SIM ${k}">${n}</button>`).join('')}</div></section>` : '';
+  const simBox = sim && edit ? `<section class="panel panel-pad"><h2>Virtual rig scenarios</h2><p class="meta">Only in --rig-sim mode: injects the same faults the real rig produces.</p><div class="buttons">${[['normal', 'Normal'], ['cooling', 'Cooling loss (fan blocked)'], ['blockage', 'Belt blockage'], ['vibration', 'Unbalance'], ['sensor', 'Unplug DS18B20 (IR takes over)'], ['hot', 'Overheat'], ['sag', 'Supply sag'], ['stall', 'Shaft stall'], ['acsfault', 'Faulty current sensor'], ['misalign', 'Misalignment'], ['looseness', 'Looseness'], ['bearing', 'Bearing wear'], ['wear', 'Gradual wear (trend)'], ['cycling', 'Load cycling (learn duty)'], ['leak', 'Air leak (longer loaded)'], ['shortcycle', 'Short-cycling'], ['drag', 'Mechanical drag (energy)']].map(([k, n]) => `<button class="btn" data-live="cmd" data-cmd="SIM ${k}">${n}</button>`).join('')}</div></section>` : '';
 
   return header('Live rig', 'Real measurements from the 12 V conveyor · ESP32 → Wi-Fi or USB → MQTT → MotorGuard', buttons) + strip + hero +
     `<div class="live-tiles">${tiles}</div>` + intel + charts +
@@ -134,6 +138,39 @@ function specDiag(d) {
   if (!d) return '';
   const head = `<div class="spec-sum ${d.elevated && d.findings.length ? 'warn' : 'ok'}"><b>${esc(d.summary)}</b> <span class="meta">running speed ${d.run_hz ? d.run_hz.toFixed(1) + ' Hz (' + esc(d.run_source) + ')' : 'unknown — learned after healthy running'}</span></div>`;
   return head + (d.elevated ? d.findings.map(f => `<div class="quality-row"><span><b>${esc(f.label)}</b> <span class="meta">${esc(f.evidence)}</span></span><span class="warn">${Math.round(f.confidence * 100)} %</span></div>`).join('') : '');
+}
+function relBlock(r) {
+  if (!r || r.learning) return r?.keys?.length ? `<div class="meta" style="margin-top:6px">Relationship model learning ${r.keys.length} signals together…</div>` : '';
+  const d = r.drivers?.[0];
+  if (!d || !Number.isFinite(r.score)) return `<div class="meta" style="margin-top:6px">Relationship model ready (${r.keys.length} signals jointly)</div>`;
+  const dp = d.key === 'rpm' ? 0 : 2;
+  return `<div class="quality-row" style="margin-top:6px"><span><b>Relationships</b> <span class="meta">${esc(d.key)} ${liveNum(d.value, dp)} vs ${liveNum(d.expected, dp)} implied by ${esc((d.from || []).join(', '))}</span></span><span class="${r.broken ? 'warn' : 'good'}">${r.score.toFixed(1)}σ</span></div>`;
+}
+function dutyBlock(d) {
+  if (!d) return '<div class="empty">No data</div>';
+  const pct = v => Number.isFinite(v) ? Math.round(v * 100) + ' %' : '—';
+  if (d.mode === 'learning' || (!d.baseline && d.mode !== 'cycling')) return `<div class="intel-score">Learning</div><div class="meta">${d.learning ? `${d.learning.run_s}/${d.learning.target_s} s of running` : ''} · looks for alternating loaded / unloaded current</div>`;
+  if (d.mode === 'steady') return `<div class="intel-score ok">Steady load</div><div class="meta">No load cycling seen. On a compressor the model separates loaded / unloaded running from the current and learns the healthy duty; it switches on automatically when cycling appears.</div>`;
+  const f = d.fit, b = d.baseline, n = d.now || {};
+  const bad = d.findings.filter(x => x.code !== 'energy');
+  return `<div class="intel-score ${bad.length ? 'warn' : 'ok'}">${pct(n.duty)}<small> loaded</small></div>
+    <div class="meta">${b ? `learned ${pct(b.duty)} · ${Math.round(b.rate_h)} cycles/h` : `learning the baseline ${d.learning ? d.learning.run_s + '/' + d.learning.target_s + ' s' : ''}`} · now ${Number.isFinite(n.rate_h) ? Math.round(n.rate_h) : '—'} cycles/h (last ${Math.round(d.window_s / 60)} min)</div>
+    <div class="quality-row"><span>Unloaded / loaded current</span><span>${liveNum(f?.low, 2)} A / ${liveNum(f?.high, 2)} A</span></div>
+    ${bad.map(x => `<div class="explanation">${esc(x.detail)}</div>`).join('')}
+    <div class="meta">More loaded time at the same demand is the compressed-air leak signature; many more cycles per hour is short-cycling.</div>`;
+}
+function energyBlock(d, TL) {
+  const e = d?.energy;
+  if (!e) return `<div class="intel-score">${d?.now?.power_w ? liveNum(d.now.power_w, 1) + '<small> W</small>' : 'Learning'}</div><div class="meta">Baseline learned per load state after ${d ? Math.round(d.baseline_s / 60) : '—'} min of healthy running.</div>`;
+  const money = v => Math.round(v).toLocaleString('en');
+  if (!Number.isFinite(e.excess_pct)) return `<div class="intel-score ok">${liveNum(e.power_w, 1)}<small> W</small></div><div class="meta">${esc(e.note || '')} · ${liveNum(e.rig_kwh_day, 3)} kWh/day on the rig${e.estimated_power ? ' (power estimated at 12 V)' : ''}</div>`;
+  const ex = e.excess_pct, bad = ex >= (TL.energy_excess_pct ?? 10);
+  return `<div class="intel-score ${bad ? 'warn' : 'ok'}">${ex >= 0 ? '+' : ''}${ex.toFixed(0)}<small> %</small></div>
+    <div class="meta">${liveNum(e.power_w, 2)} W vs ${liveNum(e.baseline_w, 2)} W baseline${e.estimated_power ? ' (power estimated at 12 V)' : ''}</div>
+    <div class="quality-row"><span>Less efficient (same load state)</span><span>${e.efficiency_pct >= 0 ? '+' : ''}${e.efficiency_pct.toFixed(1)} %</span></div>
+    <div class="quality-row"><span>Running loaded longer (duty)</span><span>${e.duty_pct >= 0 ? '+' : ''}${e.duty_pct.toFixed(1)} %</span></div>
+    <div class="quality-row"><span><b>Scaled to ${e.plant.kw} kW · ${money(e.plant.hours)} h/yr</b></span><span class="${bad ? 'warn' : ''}"><b>${money(e.plant.extra_kwh_year)} kWh · ${money(e.plant.extra_cost_year)} TND · ${money(e.plant.extra_co2_kg)} kg CO₂ / yr</b></span></div>
+    <div class="meta">Tariff ${e.plant.tariff} TND/kWh (assumed), reference power and hours (22 kW × 1,200 h ≈ the site's 26,000 kWh/yr) are set by the manager on the <a href="#thresholds">Thresholds</a> page.</div>`;
 }
 function trendBlock(tr) {
   if (!tr) return '<div class="empty">No data</div>';

@@ -11,9 +11,14 @@
 //  5. Sensor fusion: redundant sensors cross-check each other (IR vs contact temperature,
 //     INA vs ACS712 current) and the redundant one takes over when the primary fails.
 //  6. Safety-limit synchronisation: desired (approved) vs reported (device) limits.
+//  7. Relationship model: the signals' joint behaviour (covariance) — what each signal should be
+//     given the others.
+//  8. Duty-cycle and energy models: loaded/unloaded time, cycle rate and energy vs a learned
+//     baseline (leak / short-cycling / efficiency loss, expressed in kWh and money).
 
 import { DEFAULTS, THRESHOLDS } from './thresholds.js';
 import { diagnose } from './spectrum.js';
+import { newRelations, relLearn, relFinalize, relScore, createDutyModel } from './models.js';
 
 export const RIG_ID = 'MG-RIG';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -28,7 +33,12 @@ export const RIG_CONFIG = {
   BASELINE_SAMPLES: 240, // seconds of healthy running learned before the behaviour model scores
   TREND_BUCKET_S: 60,    // one health-trend point per minute of warm running
   TREND_MAX: 10080,      // 7 days of points
+  DUTY_WINDOW_S: 600,    // rolling window for duty cycle and energy
+  DUTY_BASELINE_S: 900,  // healthy running learned for the duty / energy baseline
+  NOMINAL_V: 12,         // supply used to estimate power when no INA is fitted
 };
+const REL_KEYS = ['current', 'vibration', 'rise', 'power', 'rpm', 'vib_high'];
+
 
 // Behaviour-model features. floor = smallest standard deviation used, so a very
 // steady signal does not turn sensor noise into a huge score.
@@ -41,6 +51,7 @@ const FEATURES = [
   { key: 'rpm', label: 'Shaft speed', unit: 'rpm', floor: 15 },
   { key: 'vib_high', label: 'High-frequency vibration (> 50 Hz)', unit: 'g', floor: 0.004 },
 ];
+const FLOORS = Object.fromEntries(FEATURES.map(f => [f.key, f.floor]));
 
 export function createLiveStore({ mode = 'hardware', now = () => Date.now(), config = RIG_CONFIG } = {}) {
   const S = {
@@ -53,7 +64,10 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     model: newModel(), anomalyRun: 0, disagreeT: 0, disagreeI: 0, sagActive: false,
     trend: [], bucket: null,
   };
-  function newModel() { return { n: 0, mean: {}, m2: {}, count: {}, locked: false, learnedAt: null, peaks: [], runHz: null, absorbed: 0 }; }
+  const duty = createDutyModel(config);
+  let relFit = null;
+  function newModel() { return { n: 0, mean: {}, m2: {}, count: {}, locked: false, learnedAt: null, peaks: [], runHz: null, absorbed: 0, rel: null }; }
+  const labelOf = k => FEATURES.find(f => f.key === k);
 
   function notify(level, title, body) {
     S.noteSeq += 1;
@@ -126,8 +140,10 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       const mean = M.mean[f.key] ?? 0, d = v - mean, nm = mean + d / c;
       M.mean[f.key] = nm; M.m2[f.key] = (M.m2[f.key] || 0) + d * (v - nm);
     }
+    if (!M.rel) { const keys = REL_KEYS.filter(k => finite(x[k])); if (keys.length >= 2) M.rel = newRelations(keys); }
+    if (M.rel) relLearn(M.rel, x);
     if (!absorb && !M.locked && M.n >= config.BASELINE_SAMPLES) {
-      M.locked = true; M.learnedAt = now();
+      M.locked = true; M.learnedAt = now(); relFit = M.rel ? relFinalize(M.rel, FLOORS) : null;
       addEvent('baseline_learned', 'info', `Healthy behaviour learned from ${M.n} s of running`);
       notify('ok', 'Behaviour model ready', `Learned from ${Math.round(M.n / 60)} min of healthy running — anomaly scoring is on`);
     }
@@ -142,7 +158,8 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     }
     if (!parts.length) return null;
     parts.sort((a, b) => Math.abs(b.z) - Math.abs(a.z));
-    return { score: Math.abs(parts[0].z), parts };
+    const uni = Math.abs(parts[0].z), rel = relScore(relFit, x);
+    return { score: Math.max(uni, rel?.score ?? 0), uni, parts, rel };
   }
 
   function analyze() {
@@ -175,7 +192,11 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     const blocking = findings.length > 0;
     const quality = { status: blocking ? 'LIMITED' : 'VALID', score: blocking ? null : notes.length ? 80 : 100, findings: [...findings, ...notes, ...notFitted], checked: 4 + (irOK ? 1 : 0) + (inaOK ? 1 : 0) + (sens.tach ? 1 : 0) };
 
-    const recent = last ? S.samples.filter(s => s.timestamp >= t - 60000) : [];
+    // Under load cycling the temperature ripples with every cycle: fit the slope over two cycles.
+    const dm = duty.raw(), cycling = dm.mode === 'cycling';
+    const cycleS = cycling && dm.base?.rate_h > 0 ? 3600 / dm.base.rate_h : cycling ? 120 : 0;
+    const slopeWin = clamp(2 * cycleS, 60, 600);
+    const recent = last ? S.samples.filter(s => s.timestamp >= t - slopeWin * 1000) : [];
     const slope = slopePerMin(recent);
     const iNow = meanOf(S.samples.filter(s => s.timestamp >= t - 30000), 'current_filtered');
     const iBefore = meanOf(S.samples.filter(s => s.timestamp < t - 30000 && s.timestamp >= t - 90000), 'current_filtered');
@@ -186,7 +207,9 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     const running = last?.motor_state === 'FORWARD' && !last.startup_grace;
     const warm = running && S.runSince !== null && t - S.runSince >= T.warmup_s * 1000;
     const calibrated = S.kLearned !== null;
-    const coolingNow = !blocking && warm && finite(slope) && slope >= T.cooling_slope && finite(iChange) && iChange < T.current_flat_pct / 100;
+    // The flat-current rule needs a steady load; under load cycling cooling loss is judged by the
+    // thermal model (I²-driven) and the relationship model instead.
+    const coolingNow = !blocking && !cycling && warm && finite(slope) && slope >= T.cooling_slope && finite(iChange) && iChange < T.current_flat_pct / 100;
     if (coolingNow) S.coolingSince = S.coolingSince ?? t; else S.coolingSince = null;
     const coolingConfirmed = S.coolingSince !== null && t - S.coolingSince >= T.cooling_hold_s * 1000;
 
@@ -226,7 +249,9 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     else if (finite(slope) && slope > 0.3 && warm) reasons.push({ signal: 'temperature', observed: temp, reference: S.ref, detail: `Temperature rising ${slope.toFixed(2)} °C/min` });
     if (warm && finite(ttl) && ttl <= T.ttl_alert_min * 2) reasons.push({ signal: 'prediction', observed: temp, reference: T.temp_danger, detail: `At this trend the motor reaches the ${T.temp_danger} °C trip limit in ≈ ${ttl.toFixed(1)} min` });
     if (warm && calibrated && finite(residual) && residual > T.residual_watch) reasons.push({ signal: 'temperature', observed: temp, reference: S.ref, detail: `${residual.toFixed(1)} °C above the learned thermal model` });
-    if (anomalyWatch) { const p = anomaly.parts[0]; reasons.push({ signal: 'model', observed: p.value, reference: p.mean, detail: `Behaviour ${anomaly.score.toFixed(1)}σ from normal, driven by ${p.label.toLowerCase()} (${p.value.toFixed(p.unit === 'rpm' ? 0 : 2)} ${p.unit} vs ${p.mean.toFixed(p.unit === 'rpm' ? 0 : 2)} learned)` }); }
+    const relBreak = anomalyWatch && anomaly.rel && anomaly.rel.score > anomaly.uni + 1 && Math.abs(anomaly.parts.find(p => p.key === anomaly.rel.drivers[0].key)?.z ?? 0) < T.anomaly_watch;
+    if (relBreak) { const d = anomaly.rel.drivers[0], f = labelOf(d.key), dp = f.unit === 'rpm' ? 0 : 2; reasons.push({ signal: 'model', observed: d.value, reference: d.expected, detail: `Relationship broken: ${f.label.toLowerCase()} ${d.value.toFixed(dp)} ${f.unit} is normal on its own but abnormal for the other signals — they imply ${d.expected.toFixed(dp)} ${f.unit} (${anomaly.rel.score.toFixed(1)}σ, from ${d.from.map(k => labelOf(k).label.toLowerCase()).join(', ')})` }); }
+    else if (anomalyWatch) { const p = anomaly.parts[0]; reasons.push({ signal: 'model', observed: p.value, reference: p.mean, detail: `Behaviour ${anomaly.score.toFixed(1)}σ from normal, driven by ${p.label.toLowerCase()} (${p.value.toFixed(p.unit === 'rpm' ? 0 : 2)} ${p.unit} vs ${p.mean.toFixed(p.unit === 'rpm' ? 0 : 2)} learned)` }); }
     if (last && finite(last.vibration) && last.vibration >= T.vibration_warning) reasons.push({ signal: 'vibration', observed: last.vibration, reference: T.vibration_warning, detail: 'Vibration above the warning limit' });
     if (last && finite(last.current_filtered) && running && last.current_filtered >= T.current_warning) reasons.push({ signal: 'current', observed: last.current_filtered, reference: T.current_warning, detail: 'Current above the warning limit' });
     if (inaOK && finite(last.bus_voltage) && last.bus_voltage < T.undervoltage_v) reasons.push({ signal: 'voltage', observed: last.bus_voltage, reference: 12, detail: `Supply at ${last.bus_voltage.toFixed(2)} V (below ${T.undervoltage_v} V)` });
@@ -234,6 +259,8 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     for (const n of notes.filter(n => n.type === 'disagreement')) reasons.push({ signal: 'sensor', observed: null, reference: null, detail: n.reason });
     if (spectrum?.elevated && spectrum.findings[0]) reasons.push({ signal: 'spectrum', observed: spectrum.total_g, reference: null, detail: `Vibration signature: ${spectrum.findings[0].label.toLowerCase()} — ${spectrum.findings[0].evidence}` });
     if (finite(trend?.eta_h)) reasons.push({ signal: 'trend', observed: trend.health_now, reference: T.maint_health, detail: `Health is trending down ${Math.abs(trend.slope_per_h).toFixed(1)} points/h — maintenance level (${T.maint_health}) in ≈ ${fmtEta(trend.eta_h)}` });
+    const dv = duty.view(T);
+    for (const f of dv.findings) reasons.push({ signal: f.code === 'energy' ? 'energy' : 'duty', observed: null, reference: null, detail: f.detail });
     if (fwHealth === 'WARNING' && last.warning && !/Waiting|starting|Operator restart/i.test(last.warning)) reasons.push({ signal: 'firmware', observed: null, reference: null, detail: 'Firmware warning: ' + last.warning });
 
     let status;
@@ -256,9 +283,13 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     if (last?.latched) recs.push({ code: 'fault', priority: 1, title: 'Inspect, then restart from the dashboard', reason: 'Protection stopped the motor: ' + (last.fault || 'fault'), steps: ['Inspect the conveyor: belt, rollers, motor body and wiring.', `Wait until the motor is below ${T.temp_warning} °C and all sensors are valid.`, 'Use “Operator restart” on the Live rig page; the firmware refuses it if conditions are unsafe.'], evidence: 'Firmware latched protection; restart is always a manual decision.' });
     if (ttlAlert) recs.push({ code: 'predict', priority: 1, title: 'Act before the trip', reason: `≈ ${ttl.toFixed(1)} min to the ${T.temp_danger} °C trip at the current trend`, steps: ['Reduce the load or stop the conveyor in a controlled way.', 'Check the fan and airflow now.', 'A controlled stop avoids an emergency trip and a latched fault.'], evidence: 'Linear trend of the last 60 s; conservative near the limit.' });
     if (coolingConfirmed || (warm && calibrated && finite(residual) && residual > T.residual_watch)) recs.push({ code: 'cooling', priority: 1, title: 'Inspect cooling and airflow', reason: reasons.find(r => r.signal === 'temperature')?.detail || 'Heating not explained by the load', steps: ['Check that the fan turns and nothing blocks the airflow.', 'Check belt tension and mechanical drag.', 'Watch the temperature slope return to zero after the intervention.'], evidence: 'Rate-of-rise with flat current; thermal model K learned on this rig.' });
-    if (anomalyWatch && !coolingConfirmed) { const p = anomaly.parts[0]; recs.push({ code: 'model', priority: 2, title: `Investigate ${p.label.toLowerCase()}`, reason: reasons.find(r => r.signal === 'model').detail, steps: ['Compare with the learned normal value shown in the Intelligence panel.', 'Check the mechanical or electrical cause of that signal.', 'If the change is intended (new load, new belt), a manager or engineer can re-learn the baseline.'], evidence: `Behaviour model learned from ${S.model.n} s of healthy running.` }); }
+    if (relBreak && !coolingConfirmed) { const d = anomaly.rel.drivers[0]; recs.push({ code: 'relation', priority: 2, title: `Find why ${labelOf(d.key).label.toLowerCase()} no longer matches the other signals`, reason: reasons.find(r => r.signal === 'model').detail, steps: d.key === 'rise' ? ['Heating does not match the load: check the fan, airflow and dust on the housing.', 'Check the contact sensor is still seated on the motor.'] : d.key === 'current' || d.key === 'power' ? ['More current for the same speed and vibration: check mechanical drag, bearings and belt tension.', 'Check the supply voltage.'] : ['Check the sensor mounting, then the mechanical cause of that signal.'], evidence: `Relationship model (covariance of ${relFit?.keys.length} signals) learned from ${S.model.n} s of healthy running.` }); }
+    else if (anomalyWatch && !coolingConfirmed) { const p = anomaly.parts[0]; recs.push({ code: 'model', priority: 2, title: `Investigate ${p.label.toLowerCase()}`, reason: reasons.find(r => r.signal === 'model').detail, steps: ['Compare with the learned normal value shown in the Intelligence panel.', 'Check the mechanical or electrical cause of that signal.', 'If the change is intended (new load, new belt), a manager or engineer can re-learn the baseline.'], evidence: `Behaviour model learned from ${S.model.n} s of healthy running.` }); }
     if (spectrum?.elevated && spectrum.findings[0]) { const f = spectrum.findings[0]; recs.push({ code: 'spectrum', priority: 2, title: `Check for ${f.label.toLowerCase()}`, reason: f.evidence, steps: [f.action, 'Compare the spectrum after the fix: the matching peak should drop.'], evidence: `On-board FFT (256 samples at 400 Hz); running speed from ${spectrum.run_source}; confidence ${Math.round(f.confidence * 100)} %.` }); }
     if (finite(trend?.eta_h)) recs.push({ code: 'trend', priority: 2, title: 'Plan maintenance', reason: reasons.find(r => r.signal === 'trend').detail, steps: ['Schedule an inspection before the projected date.', 'Prepare parts suggested by the vibration signature and recent alerts.'], evidence: `Linear trend of ${trend.n} health points (R² ${trend.r2.toFixed(2)}); a projection, not a remaining-life guarantee.` });
+    if (dv.findings.some(f => f.code === 'leak')) recs.push({ code: 'leak', priority: 2, title: 'Duty cycle up at the same demand — look for leaks', reason: dv.findings.find(f => f.code === 'leak').detail, steps: ['Compressor: run an ultrasonic leak survey (fittings, quick couplers, hoses, condensate drains); check the drain valves are not stuck open.', 'Compare with production: if demand really increased, re-learn the baseline.', 'Rig: check what keeps the motor loaded longer per cycle.'], evidence: `Duty-cycle model: ${(dv.baseline?.duty * 100).toFixed(0)} % loaded learned over ${Math.round((dv.baseline?.run_s || 0) / 60)} min; window ${Math.round(dv.window_s / 60)} min.` });
+    if (dv.findings.some(f => f.code === 'short')) recs.push({ code: 'short', priority: 2, title: 'Short-cycling — check the control band', reason: dv.findings.find(f => f.code === 'short').detail, steps: ['Compressor: check the pressure-switch / controller band and the receiver volume; a drained receiver or a narrow band causes rapid load/unload.', 'Short-cycling multiplies motor starts and contactor wear.'], evidence: `Cycle rate vs ${dv.baseline?.rate_h?.toFixed(0)} cycles/h learned.` });
+    if (dv.findings.some(f => f.code === 'energy')) recs.push({ code: 'energy', priority: 3, title: 'Recover the wasted energy', reason: dv.findings.find(f => f.code === 'energy').detail, steps: ['Efficiency part: inspect bearings, alignment and drag (more power for the same work).', 'Duty part: leaks or unnecessary demand (more loaded time).', `Cost uses the manager-set tariff ${T.energy_tariff} TND/kWh, ${T.plant_kw} kW and ${T.plant_hours} h/yr.`], evidence: 'Energy baseline learned per load state (ISO 50006-style energy performance indicator).' });
     if (last && finite(last.current_filtered) && running && last.current_filtered >= T.current_warning) recs.push({ code: 'load', priority: 2, title: 'Inspect conveyor resistance', reason: `Current is ${last.current_filtered.toFixed(2)} A`, steps: ['Look for a jam, belt rubbing or a seized roller.', `Blockage above ${T.current_blockage} A triggers the firmware reverse-and-stop routine.`], evidence: `Thresholds v${S.tVersion}: ${T.current_warning} A warning, ${T.current_blockage} A blockage, ${T.current_critical} A critical.` });
     if (last && finite(last.vibration) && last.vibration >= T.vibration_warning) recs.push({ code: 'vibration', priority: 2, title: 'Inspect mechanical vibration', reason: `Vibration RMS is ${last.vibration.toFixed(3)} g`, steps: ['Check roller mounting, belt alignment and loose parts.'], evidence: `Thresholds v${S.tVersion}: ${T.vibration_warning} g warning, ${T.vibration_danger} g trip.` });
 
@@ -272,7 +303,8 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       prediction: { ttl_trip_min: ttl, ttl_warning_min: ttlWarn, trip_limit: T.temp_danger, warning_limit: T.temp_warning, slope },
       behaviour: { state: S.model.locked ? 'scoring' : 'learning', learned: S.model.n, target: config.BASELINE_SAMPLES, score: anomaly?.score ?? null, parts: anomaly?.parts?.slice(0, 6) || [], watch: T.anomaly_watch, alert: T.anomaly_alert, learned_at: S.model.learnedAt },
       fusion: { ir: irOK, ina: inaOK, tach: sens.tach === true, notes },
-      spectrum, trend,
+      spectrum, trend, duty: dv,
+      relations: relFit ? { keys: relFit.keys, score: anomaly?.rel?.score ?? null, distance: anomaly?.rel?.distance ?? null, drivers: anomaly?.rel?.drivers?.slice(0, 4) || [], broken: !!relBreak } : { keys: S.model.rel?.keys || [], learning: true },
       thresholds_version: S.tVersion,
     };
   }
@@ -283,7 +315,7 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       current: I, vibration: s.vibration, slope,
       // independent of the learned K, so the yardstick does not move while K is learned
       rise: finite(s.temp) && finite(s.ambient) ? s.temp - s.ambient : null,
-      power: finite(s.power) ? s.power : null, rpm: s.sensors?.tach ? s.rpm : null,
+      power: finite(s.power_f) ? s.power_f : null, rpm: s.sensors?.tach ? s.rpm : null,
       vib_high: Array.isArray(s.spec?.bands) ? s.spec.bands[2] : null,
     };
   }
@@ -419,6 +451,8 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       sample.voltage = sens.ina === true ? sample.bus_voltage : null;
       sample.power = sens.ina === true && finite(sample.bus_voltage) && finite(sample.ina_current) ? sample.bus_voltage * sample.ina_current : null;
       sample.speed = sens.tach === true ? sample.rpm : null;
+      // power filtered like current_filtered (firmware EMA 0.6/0.4) so the two stay comparable
+      sample.power_f = finite(sample.power) ? (finite(prev?.power_f) ? 0.6 * prev.power_f + 0.4 * sample.power : sample.power) : null;
       // cross-checks (counters of consecutive disagreeing samples)
       S.disagreeT = sens.mlx90614 === true && sens.ds18b20 !== false && finite(sample.ir_temp) && finite(sample.temperature) && Math.abs(sample.ir_temp - sample.temperature) > S.T.sensor_disagree_c ? S.disagreeT + 1 : 0;
       S.disagreeI = sens.ina === true && finite(sample.ina_current) && finite(sample.current_filtered) && Math.abs(Math.abs(sample.ina_current) - sample.current_filtered) > S.T.current_disagree_a ? S.disagreeI + 1 : 0;
@@ -449,6 +483,10 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       learnSteadyState(sample, a);
       learnBehaviour(sample, a);
       addTrend(sample, a);
+      const running = sample.motor_state === 'FORWARD' && !sample.startup_grace;
+      const est = !finite(sample.power);
+      const pw = finite(sample.power) ? sample.power : finite(sample.current_filtered) ? config.NOMINAL_V * sample.current_filtered : null;
+      for (const e of duty.update(t, { running, current: sample.current_filtered, power: pw, est, ok: a.quality.status === 'VALID' && sample.health !== 'DANGER', dt: prev ? clamp((t - prev.timestamp) / 1000, 0, 5) : 1 })) { addEvent(e.kind, 'info', e.message); notify('ok', e.kind === 'duty_fitted' ? 'Load cycling detected' : 'Duty / energy baseline ready', e.message); }
       return;
     }
     if (leaf === 'limits') {
@@ -502,6 +540,9 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
         behaviour: a.behaviour?.state === 'scoring' ? { score: a.behaviour.score, top: a.behaviour.parts?.[0] || null, watch: a.behaviour.watch, alert: a.behaviour.alert } : { learning: `${a.behaviour?.learned}/${a.behaviour?.target} s` },
         prediction: a.prediction, spectrum: a.spectrum ? { summary: a.spectrum.summary, findings: a.spectrum.findings, run_hz: a.spectrum.run_hz, run_source: a.spectrum.run_source, peak_hz: last?.spec?.peak_hz } : null,
         trend: a.trend ? { eta_h: a.trend.eta_h, slope_per_h: a.trend.slope_per_h, r2: a.trend.r2, health_now: a.trend.health_now, note: a.trend.note, threshold: a.trend.threshold } : null,
+        relations: a.relations?.drivers?.length ? { score: a.relations.score, broken: a.relations.broken, top: a.relations.drivers[0] } : null,
+        duty: a.duty ? { mode: a.duty.mode, baseline: a.duty.baseline, now: a.duty.now, findings: a.duty.findings.map(f => f.detail) } : null,
+        energy: a.duty?.energy || null,
         fusion: a.fusion?.notes?.map(n => n.reason) || [], thermal_k: a.k_learned, thresholds_version: a.thresholds_version, limits_in_sync: limitsStatus().in_sync,
       },
     };
@@ -529,16 +570,16 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
     a.status = 'acknowledged'; a.acknowledged_by = by; return true;
   }
 
-  function relearn() { S.model = newModel(); S.anomalyRun = 0; S.kLearned = null; addEvent('baseline_reset', 'info', 'Behaviour baseline and thermal constant reset — learning from healthy running'); notify('ok', 'Re-learning normal behaviour', `Scoring resumes after ${Math.round(config.BASELINE_SAMPLES / 60)} min of healthy running`); }
-  const exportModel = () => ({ model: S.model, kLearned: S.kLearned, trend: S.trend });
-  function importModel(m) { if (m?.model?.locked) { S.model = { ...newModel(), ...m.model }; S.kLearned = m.kLearned ?? null; } if (Array.isArray(m?.trend)) S.trend = m.trend.slice(-config.TREND_MAX); }
+  function relearn() { S.model = newModel(); relFit = null; duty.reset(); S.anomalyRun = 0; S.kLearned = null; addEvent('baseline_reset', 'info', 'Behaviour baseline and thermal constant reset — learning from healthy running'); notify('ok', 'Re-learning normal behaviour', `Scoring resumes after ${Math.round(config.BASELINE_SAMPLES / 60)} min of healthy running`); }
+  const exportModel = () => ({ model: S.model, kLearned: S.kLearned, trend: S.trend, duty: duty.export() });
+  function importModel(m) { if (m?.model?.locked) { S.model = { ...newModel(), ...m.model }; S.kLearned = m.kLearned ?? null; relFit = S.model.rel ? relFinalize(S.model.rel, FLOORS) : null; } if (Array.isArray(m?.trend)) S.trend = m.trend.slice(-config.TREND_MAX); duty.import(m?.duty); }
   // Operator feedback "false alarm" on a behaviour alert: absorb the last minute of running into
   // the learned normal behaviour, so the same harmless condition is not flagged again.
   function absorbRecent(seconds = 60) {
     if (!S.model.locked) return 0;
     const t = now(); let n = 0;
     for (const s of S.samples.filter(x => x.timestamp >= t - seconds * 1000 && x.motor_state === 'FORWARD')) { learn(currentFeatures(s, S.analysis?.slope ?? null), true); n++; }
-    if (n) { S.anomalyRun = 0; addEvent('baseline_adapted', 'info', `Normal behaviour updated with ${n} s flagged as a false alarm`); }
+    if (n) { relFit = S.model.rel ? relFinalize(S.model.rel, FLOORS) : relFit; S.anomalyRun = 0; addEvent('baseline_adapted', 'info', `Normal behaviour updated with ${n} s flagged as a false alarm`); }
     return n;
   }
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLiveStore, RIG_CONFIG } from '../app/live.js';
 import { DEFAULTS, validate, firmwareCommands } from '../app/thresholds.js';
+import { newRelations, relLearn, relFinalize, relScore } from '../app/models.js';
 
 const T = 'motorguard/MG-RIG/';
 function rig({ thresholds = {}, sensors = {}, baseline = 60 } = {}) {
@@ -127,4 +128,73 @@ test('Feedback: a false alarm on a behaviour alert is absorbed into the learned 
   assert.ok(n >= 50);
   send({ vibration: 0.28 });
   assert.ok(store.state().analysis.behaviour.score < 10, 'adapted score ' + store.state().analysis.behaviour.score);
+});
+
+test('Relationship model: heating normal on its own but wrong for the load is caught (joint model, not per-signal)', () => {
+  const R = newRelations(['current', 'vibration', 'rise']);
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
+  for (let k = 0; k < 1500; k++) {                               // healthy running at varying load: heating follows I²
+    const I = 0.32 + 0.2 * (k % 300) / 300 + rnd() * 0.01;
+    relLearn(R, { current: I, vibration: 0.09 + rnd() * 0.01, rise: 30 * I * I + rnd() * 0.3 });
+  }
+  const F = relFinalize(R, { current: 0.03, vibration: 0.015, rise: 0.6 });
+  const normal = relScore(F, { current: 0.5, vibration: 0.09, rise: 30 * 0.25 });
+  assert.ok(normal.score < 3, 'normal point ' + normal.score);
+  // 8 °C rise is a normal value (seen at high load), but the load is low: the model expects ≈ 3.5 °C
+  const r = relScore(F, { current: 0.34, vibration: 0.09, rise: 8 });
+  const sdRise = Math.sqrt(R.C[2][2] / (R.n - 1)), meanRise = R.mean[2];
+  assert.ok(Math.abs(8 - meanRise) / sdRise < 2, 'rise alone is within 2σ of normal');
+  assert.equal(r.drivers[0].key, 'rise');
+  assert.ok(Math.abs(r.drivers[0].expected - 30 * 0.34 * 0.34) < 1, 'expected rise ' + r.drivers[0].expected);
+  assert.ok(r.score >= 5, 'relationship score ' + r.score);
+  assert.ok(r.drivers[0].from.includes('current'));
+  // and the store builds the model from healthy running
+  const { store, send } = rig();
+  for (let i = 0; i < 110; i++) send();
+  assert.deepEqual(store.state().analysis.relations.keys, ['current', 'vibration', 'rise']);
+});
+
+function cyclingRig() {
+  const r = rig({ sensors: { ina: true }, baseline: 60 });
+  let t = 0;
+  const cycle = (loadedS, unloadedS, scale = 1) => {
+    const period = loadedS + unloadedS, cur = (t % period) < loadedS ? 0.62 : 0.35; t++;
+    r.send({ current: cur * scale, current_filtered: cur * scale, ina_current: cur * scale, bus_voltage: 12 });
+  };
+  return { ...r, cycle };
+}
+
+test('Duty-cycle model: learns loaded/unloaded cycling, then flags the air-leak signature and its energy cost', () => {
+  const { store: cfg, cycle } = cyclingRig();
+  for (let i = 0; i < 40; i++) cycle(20, 40);                    // warm-up
+  for (let i = 0; i < 1000; i++) cycle(20, 40);                  // fit + 15 min baseline (default config)
+  let d = cfg.state().analysis.duty;
+  assert.equal(d.mode, 'cycling');
+  assert.ok(Math.abs(d.baseline.duty - 1 / 3) < 0.05, 'baseline duty ' + d.baseline.duty);
+  assert.ok(Math.abs(d.baseline.rate_h - 60) < 6, 'baseline rate ' + d.baseline.rate_h);
+  assert.equal(d.findings.length, 0, 'healthy cycling raises nothing: ' + JSON.stringify(d.findings));
+  for (let i = 0; i < 660; i++) cycle(40, 20);                   // same demand pattern, loaded twice as long
+  d = cfg.state().analysis.duty;
+  assert.ok(d.findings.some(f => f.code === 'leak'), JSON.stringify(d.findings));
+  assert.ok(d.energy.excess_pct > 15 && d.energy.duty_pct > d.energy.efficiency_pct, JSON.stringify(d.energy));
+  assert.ok(d.energy.plant.extra_cost_year > 1000, 'cost ' + d.energy.plant.extra_cost_year);
+  const a = cfg.state().analysis;
+  assert.ok(a.recommendations.some(r => r.code === 'leak'));
+  assert.notEqual(a.status, 'NORMAL');
+});
+
+test('Duty-cycle model: short-cycling and efficiency loss are told apart from a leak', () => {
+  const c = cyclingRig();
+  for (let i = 0; i < 1040; i++) c.cycle(20, 40);
+  for (let i = 0; i < 660; i++) c.cycle(5, 10);                  // same duty, 4× the cycles
+  let d = c.store.state().analysis.duty;
+  assert.ok(d.findings.some(f => f.code === 'short'), JSON.stringify(d.findings));
+  assert.ok(!d.findings.some(f => f.code === 'leak'));
+  const e = cyclingRig();
+  for (let i = 0; i < 1040; i++) e.cycle(20, 40);
+  for (let i = 0; i < 660; i++) e.cycle(20, 40, 1.18);           // same cycles, 18 % more current (drag)
+  d = e.store.state().analysis.duty;
+  assert.ok(d.findings.some(f => f.code === 'energy'), JSON.stringify(d));
+  assert.ok(!d.findings.some(f => f.code === 'leak'));
+  assert.ok(d.energy.efficiency_pct > 10 && Math.abs(d.energy.duty_pct) < 5, JSON.stringify(d.energy));
 });

@@ -15,7 +15,7 @@ The 12 V mini-conveyor is connected to the laptop by its USB cable. Its measurem
 | What | How |
 | --- | --- |
 | Real rig | Plug in the ESP32, double-click **`start-prototype.bat`**. The browser opens on the **Live rig** page. |
-| No hardware | **`start-rig-sim.bat`**: a virtual rig sends the same MQTT messages. The page offers fault scenarios. |
+| No hardware | **`start-rig-sim.bat`**: a virtual rig sends the same MQTT messages. The page offers fault scenarios, including load cycling, air leak, short-cycling and mechanical drag for the duty-cycle and energy models (start "Load cycling", let it learn for about 6 min, then inject a fault). |
 | Terminal | `npm run hardware` (temporary demo workspace) · `npm run hardware:persistent` (keeps records, needs login) · `npm run rig:sim` |
 | Gateway only | `npm run rig:gateway` (broker + serial bridge, no dashboard) |
 

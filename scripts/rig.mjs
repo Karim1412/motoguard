@@ -24,7 +24,7 @@ import { computeSpectrum, syntheticWindow } from '../app/spectrum.js';
 
 export const DEVICE = 'MG-RIG';
 export const TOPIC = `motorguard/${DEVICE}`;
-const ALLOWED = /^(PING|STOP|RESET|LIMITS|VERBOSE [01]|SET (TEMP_WARN|TEMP_DANGER|I_WARN|I_BLOCK|I_CRIT|VIB_WARN|VIB_DANGER) \d{1,3}(\.\d{1,3})?|SIM (normal|cooling|blockage|sensor|vibration|hot|sag|stall|acsfault|misalign|looseness|bearing|wear))$/i;
+const ALLOWED = /^(PING|STOP|RESET|LIMITS|VERBOSE [01]|SET (TEMP_WARN|TEMP_DANGER|I_WARN|I_BLOCK|I_CRIT|VIB_WARN|VIB_DANGER) \d{1,3}(\.\d{1,3})?|SIM (normal|cooling|blockage|sensor|vibration|hot|sag|stall|acsfault|misalign|looseness|bearing|wear|cycling|leak|shortcycle|drag))$/i;
 const ESP_VENDORS = ['10C4', '1A86', '0403', '303A', '067B'];
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), '[rig]', ...a);
@@ -91,7 +91,7 @@ function csvLogger(dir) {
 
 // ---------------------------------------------------------------- virtual rig
 // Emits exactly the firmware's JSON lines so the full chain can be tested without hardware.
-class VirtualRig {
+export class VirtualRig {
   constructor(onLine) {
     this.onLine = onLine; this.seq = 0; this.ev = 0; this.t0 = Date.now();
     this.temp = 27; this.amb = 24.5; this.hum = 48; this.cur = 0; this.curf = 0; this.vib = 0.06; this.volt = 12.05; this.rpm = 0;
@@ -152,10 +152,15 @@ class VirtualRig {
     const n = Math.sin(this.seq / 3) * 0.01;
     this.volt = sc === 'sag' ? 9.4 + n : 12.05 + n;
     const stall = sc === 'stall';
-    this.cur = running ? (sc === 'blockage' ? 1.1 : stall ? 0.95 : 0.42 * this.volt / 12) + n : 0.01 + Math.abs(n) / 3;
+    // Load cycling (conveyor parcels / compressor load-unload): loaded / unloaded seconds per scenario.
+    const cyc = { cycling: [20, 40], leak: [40, 20], shortcycle: [5, 10], drag: [20, 40] }[sc];
+    if (cyc && running) this.lt = (this.lt || 0) + 1;
+    const loaded = cyc && (this.lt % (cyc[0] + cyc[1])) < cyc[0];
+    const base = cyc ? (loaded ? 0.62 : 0.35) * (sc === 'drag' ? 1.18 : 1) : 0.42;
+    this.cur = running ? (sc === 'blockage' ? 1.1 : stall ? 0.95 : base * this.volt / 12) + n : 0.01 + Math.abs(n) / 3;
     this.curf = 0.6 * this.curf + 0.4 * this.cur;
     this.rpm = running ? (stall ? 0 : 1470 * this.volt / 12 + n * 100) : 0;   // motor shaft, ~24.5 Hz
-    const heat = running ? (sc === 'cooling' ? 26 : sc === 'hot' ? 40 : stall ? 20 : 7 + 9 * this.wear) : 0;
+    const heat = running ? (sc === 'cooling' ? 26 : sc === 'hot' ? 40 : stall ? 20 : cyc ? 7 * (this.cur / 0.42) ** 2 : 7 + 9 * this.wear) : 0;
     const eq = this.amb + heat; const tau = sc === 'cooling' ? 420 : 160;
     this.temp += (eq - this.temp) * (1 - Math.exp(-1 / tau)) + n * 0.5;
     if (sc === 'wear' && running) this.wear = Math.min(1, this.wear + 1 / 600);   // ~10 min from new to worn

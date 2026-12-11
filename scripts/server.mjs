@@ -24,7 +24,7 @@ let LIVE=null;
 if(process.argv.includes('--hardware')||process.argv.includes('--rig-sim')){
  const {createLiveStore,RIG_CONFIG}=await import('../app/live.js');const {startRig}=await import('./rig.mjs');
  const config={...RIG_CONFIG,...(process.env.RIG_WARMUP_S?{WARMUP_S:Number(process.env.RIG_WARMUP_S)}:{}),...(process.env.RIG_K?{K_C_PER_A2:Number(process.env.RIG_K)}:{})};
- const simulate=process.argv.includes('--rig-sim');if(simulate)config.TREND_BUCKET_S=Number(process.env.RIG_TREND_BUCKET_S||10); // demo: 10 s trend points
+ const simulate=process.argv.includes('--rig-sim');if(simulate){config.TREND_BUCKET_S=Number(process.env.RIG_TREND_BUCKET_S||10);config.DUTY_WINDOW_S=120;config.DUTY_BASELINE_S=180;} // demo: 10 s trend points
  const store=createLiveStore({mode:simulate?'simulated-rig':'hardware',config});
  const portArg=process.argv.includes('--serial')?process.argv[process.argv.indexOf('--serial')+1]:undefined;
  const rig=await startRig({simulate,serialPath:process.env.RIG_PORT||portArg,store,logDir:path.join(data,'rig')});
