@@ -215,3 +215,15 @@ test('Health trend: a recent decline after a long healthy history is still forec
   // 79.5 now, falling 180 points/h → 60 in ≈ 0.11 h
   assert.ok(tr.eta_h > 0.05 && tr.eta_h < 0.2, 'eta ' + tr.eta_h);
 });
+
+test('Health trend: health already below the maintenance level says "due now", never "no maintenance"', () => {
+  let clock = 9_000_000;
+  const store = createLiveStore({ now: () => clock, config: { ...RIG_CONFIG, TREND_BUCKET_S: 10 } });
+  store.applyThresholds({ ...DEFAULTS, maint_health: 60 }, 2);
+  for (let i = 0; i < 100; i++) store.raw.trend.push({ t: clock + i * 10000, health: Math.max(50, 99 - i * 0.6), anomaly: null, rms: 0.09 });
+  store.tick();
+  const a = store.state().analysis;
+  assert.equal(a.trend.due, true);
+  assert.ok(a.reasons.some(r => /plan maintenance now/.test(r.detail)));
+  assert.ok(a.recommendations.some(r => r.code === 'trend'));
+});
