@@ -335,9 +335,17 @@ export function createLiveStore({ mode = 'hardware', now = () => Date.now(), con
       S.bucket = null;
     }
   }
+  // A recent decline after a long healthy history must still be forecast: fit the last
+  // 60 points first (1 h at the default bucket), then the whole history.
   function projectTrend(T) {
-    const pts = S.trend.slice(-1440);
-    const base = { n: pts.length, bucket_s: config.TREND_BUCKET_S, threshold: T.maint_health, points: pts.slice(-180), eta_h: null, slope_per_h: null, r2: null, health_now: null, note: '' };
+    const all = S.trend.slice(-1440);
+    if (all.length < 8) return fitTrend(all, T, all);
+    const recent = all.length > 60 ? fitTrend(all.slice(-60), T, all) : null;
+    const whole = fitTrend(all, T, all);
+    return recent && finite(recent.eta_h) && !(finite(whole.eta_h) && whole.eta_h < recent.eta_h) ? { ...recent, window: 'recent' } : { ...whole, window: 'all' };
+  }
+  function fitTrend(pts, T, all) {
+    const base = { n: pts.length, bucket_s: config.TREND_BUCKET_S, threshold: T.maint_health, points: all.slice(-180), eta_h: null, slope_per_h: null, r2: null, health_now: null, note: '' };
     if (pts.length < 8) return { ...base, note: `Needs ${8 - pts.length} more trend point${8 - pts.length === 1 ? '' : 's'} of warm running` };
     const t0 = pts[0].t, xs = pts.map(p => (p.t - t0) / 3600000), ys = pts.map(p => p.health);
     const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;

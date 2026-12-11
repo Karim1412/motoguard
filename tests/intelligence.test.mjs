@@ -198,3 +198,20 @@ test('Duty-cycle model: short-cycling and efficiency loss are told apart from a 
   assert.ok(!d.findings.some(f => f.code === 'leak'));
   assert.ok(d.energy.efficiency_pct > 10 && Math.abs(d.energy.duty_pct) < 5, JSON.stringify(d.energy));
 });
+
+test('Health trend: a recent decline after a long healthy history is still forecast', () => {
+  let clock = 9_000_000, seq = 0;
+  const store = createLiveStore({ now: () => clock, config: { ...RIG_CONFIG, BASELINE_SAMPLES: 60, TREND_BUCKET_S: 10 } });
+  store.applyThresholds({ ...DEFAULTS, warmup_s: 30, maint_health: 60 }, 2);
+  store.ingest(T + 'gateway', JSON.stringify({ online: true, serial: true }));
+  const raw = store.raw;
+  // 200 healthy points, then 40 points falling 0.5/point (one point per 10 s)
+  for (let i = 0; i < 240; i++) raw.trend.push({ t: clock + i * 10000, health: i < 200 ? 99 + (i % 2) : 99 - (i - 200) * 0.5, anomaly: null, rms: 0.09 });
+  clock += 240 * 10000;
+  for (let i = 0; i < 3; i++) { clock += 1000; seq += 1; store.ingest(T + 'telemetry', JSON.stringify({ seq, uptime_ms: seq * 1000, temperature: 31, ambient: 24, current: 0.42, current_filtered: 0.42, vibration: 0.09, motor_state: 'FORWARD', health: 'HEALTHY', sensors: { dht22: true, ds18b20: true, adxl345: true, acs712: true } })); }
+  const tr = store.state().analysis.trend;
+  assert.equal(tr.window, 'recent');
+  assert.ok(Number.isFinite(tr.eta_h) && tr.r2 > 0.9, JSON.stringify({ eta: tr.eta_h, r2: tr.r2 }));
+  // 79.5 now, falling 180 points/h → 60 in ≈ 0.11 h
+  assert.ok(tr.eta_h > 0.05 && tr.eta_h < 0.2, 'eta ' + tr.eta_h);
+});
