@@ -39,7 +39,7 @@ const attempts=new Map();
 const server=http.createServer(async(req,res)=>{try{
  if(req.url.startsWith('/api/auth/login')||req.url.startsWith('/api/auth/setup')||req.url.startsWith('/auth/')){const key=req.socket.remoteAddress;let a=attempts.get(key)||{n:0,t:Date.now()};if(Date.now()-a.t>900000)a={n:0,t:Date.now()};a.n++;attempts.set(key,a);if(a.n>40){res.writeHead(429,{'content-type':'application/json'});res.end(JSON.stringify({error:'Too many login attempts. Try again in 15 minutes.'}));return;}}
  let chunks=[],size=0;for await(const chunk of req){size+=chunk.length;if(size>260000){res.writeHead(413);res.end();return;}chunks.push(chunk);}
- const headers=new Headers();for(const [k,v]of Object.entries(req.headers)){if(k.startsWith('oai-'))continue;if(v)headers.set(k,Array.isArray(v)?v.join(','):v);}
+ const headers=new Headers();for(const [k,v]of Object.entries(req.headers)){if(v)headers.set(k,Array.isArray(v)?v.join(','):v);}
  const request=new Request('http://'+(req.headers.host||'localhost')+req.url,{method:req.method,headers,body:['GET','HEAD'].includes(req.method)?undefined:Buffer.concat(chunks)});
  const response=await handler(request,{...providerEnv,DB,LOCAL_MODE:true,DEMO,LIVE});
  const out={};for(const [k,v] of response.headers)if(k!=='set-cookie')out[k]=v;const cookies=response.headers.getSetCookie();if(cookies.length)out['set-cookie']=cookies;

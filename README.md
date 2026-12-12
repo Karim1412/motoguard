@@ -5,7 +5,7 @@
 
 Install **Node.js 24 or later** from https://nodejs.org/. Run `npm ci` once to install the pinned JavaScript dependencies. Hardware and Python are not required. A Groq API key enables generated chatbot answers; source retrieval works without it.
 
-**Windows:** extract the ZIP, double-click `start.bat`, open **http://127.0.0.1:3000**, and create your administrator. Keep the terminal open.
+**Windows:** clone the repository, double-click `start.bat`, open **http://127.0.0.1:3000**, and create your administrator. Keep the terminal open.
 
 **Terminal:** `npm ci`, then `npm start`. For a temporary password-free demonstration use `npm run demo` or `start-demo.bat`. Demo records live in memory and disappear when the server stops; they are separate from the authenticated workspace.
 
@@ -48,8 +48,6 @@ Sensor corruption is not physical sensor-failure accuracy. Health and recommenda
 
 ## Team use
 
-The hosted workspace uses ChatGPT sign-in and a restricted Site allowlist. The owner has administrator rights. To add a teammate, grant Site access and save their app role on the Team screen. These are separate permissions.
-
 Locally, create the first administrator, then add accounts on the Team screen. Teammates must use the same running server; separate local copies do not synchronize. Admins manage roles; engineers/technicians operate and maintain tasks; viewers read only. A conflicting edit is rejected instead of overwriting another teammate's changes. Password recovery is available through `node scripts/reset-password.mjs EMAIL` on the server console. There is no self-service password-change page yet.
 
 Simulation advances only while an editor has the running workspace open. It is not an unattended background process. One simulated minute advances per tick; manual advance is also available.
@@ -67,7 +65,7 @@ Simulation advances only while an editor has the running workspace open. It is n
 
 Run `npm test` and `npm run validate:sensors`. Python training is optional; see [TRAINING.md](docs/TRAINING.md). Large raw datasets are downloaded separately; trained models are included.
 
-The assistant uses pinned LangChain packages; esbuild bundles the hosted Worker. See [ASSISTANT.md](docs/ASSISTANT.md) for Groq setup, knowledge coverage and validation limits. Local records use SQLite; hosting uses a Worker and D1. `config/hosted-members.json` is server-only bootstrap membership for this private deployment and is ignored by local authentication. Change it deliberately before deploying an independently owned workspace.
+The assistant uses pinned LangChain packages. See [ASSISTANT.md](docs/ASSISTANT.md) for Groq setup, knowledge coverage and validation limits. Records are stored in SQLite on the server.
 
 For local backup, stop the server and copy the entire `runtime` directory. Do not publish it or commit it. For shared network hosting, configure HTTPS and restrict access to your team; local startup binds loopback by default.
 

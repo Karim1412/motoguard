@@ -1,12 +1,10 @@
 dist/
-site.tar.gz
 runtime/
 node_modules/
 __pycache__/
 *.pyc
 data/skab/
 data/paderborn/
-worker/index.js
 *.log
 .env
 test-results/
@@ -17,9 +15,6 @@ data/raw/
 .env.*
 !.env.example
 
-# Deployment identity and private account bootstrap
-.openai/hosting.json
-config/hosted-members.json
 
 # local build output
 firmware/.pio/

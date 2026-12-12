@@ -25,7 +25,7 @@ The assistant does not promise to answer every question accurately. Unknown moto
 
 `openai/gpt-oss-120b` is the model identifier on **Groq**, not an OpenAI API connection. No OpenAI API key is used. Model availability, quotas and charges depend on the Groq account. A model visible in the public catalogue may still be blocked by project permissions. References checked 2026-11-30: https://console.groq.com/docs/models and https://console.groq.com/docs/model-permissions.
 
-For Docker, the Compose file passes `GROQ_API_KEY` and `RAG_MODEL` from the local environment or `.env`. Run `docker compose up --build -d`. For the hosted Site, configure `GROQ_API_KEY` as a **runtime secret** and `RAG_MODEL` as a runtime value, then redeploy. Never put a secret in the hosting manifest, JavaScript bundle or repository.
+For Docker, the Compose file passes `GROQ_API_KEY` and `RAG_MODEL` from the local environment or `.env`. Run `docker compose up --build -d`. Never put a secret in the JavaScript bundle or the repository.
 
 Without a key, the page displays **Connection needed**. Source browsing, document management and simple authored greetings work. Technical conversation requires the model connection; no generated answer or live Groq validation is claimed. Invalid credentials, quota errors, timeouts and failed citation checks return a concise explanation and any relevant sources in collapsible panels. Authored greetings do not call Groq and are not presented as model-generated responses.
 
@@ -33,7 +33,7 @@ Without a key, the page displays **Connection needed**. Source browsing, documen
 
 The bundled corpus includes seven platform documents and 18 original industrial reference notes. It covers motor types, temperature, current and voltage, bearings and vibration, drives, efficiency, sensor confidence, maintenance and digital-twin limitations. It is a bounded starter library, not complete industrial knowledge. There is no live web search.
 
-`scripts/knowledge.mjs` loads an explicit document allowlist. It does not scan secrets, private bootstrap membership, runtime databases or arbitrary repository files. Platform documents are rebuilt into the hosted artifact. Restart the local server after editing source documents.
+`scripts/knowledge.mjs` loads an explicit document allowlist. It does not scan secrets, runtime databases or arbitrary repository files. Restart the local server after editing source documents.
 
 LangChain `RecursiveCharacterTextSplitter` creates overlapping passages. A custom `BaseRetriever` uses BM25-style ranking and English/French term normalization. This is lexical RAG: no embedding API, semantic vector database or model fine-tuning is claimed. `ChatPromptTemplate` and `RunnableSequence` pass the retrieved evidence to `ChatGroq`; `StringOutputParser` parses its response. Retrieval misses no longer block generation: the model can use general knowledge or ask a useful clarification.
 
@@ -57,7 +57,7 @@ The assistant has no action tools. Prompts instruct it to treat retrieved text a
 
 ## Validation
 
-Run `npm test`, `npm run evaluate:rag`, `npm run build` and `npm run validate`. The retrieval evaluation is a small, hand-authored smoke benchmark. Its top-five hit rate is **not answer accuracy**, physical fault accuracy, or a general industrial benchmark. Tests exercise English/French retrieval, no-evidence cases, source URL validation, citation rejection, Groq SDK request wiring with a mocked transport, user isolation, shared-document permissions and rate limits.
+Run `npm test` and `npm run evaluate:rag`. The retrieval evaluation is a small, hand-authored smoke benchmark. Its top-five hit rate is **not answer accuracy**, physical fault accuracy, or a general industrial benchmark. Tests exercise English/French retrieval, no-evidence cases, source URL validation, citation rejection, Groq SDK request wiring with a mocked transport, user isolation, shared-document permissions and rate limits.
 
 Live model quality must be checked with an actual Groq key. See `docs/ASSISTANT_ACCEPTANCE.md` for the conversation acceptance checklist. Review source-to-claim support, units, uncertainty, next-step usefulness and English/French answers. No live Groq answer-quality score is claimed in this release without those runs. The offline model responses used in automated tests are authored fixtures, not evidence of real provider performance.
 

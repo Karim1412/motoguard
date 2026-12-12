@@ -9,8 +9,7 @@ export async function loadKnowledge(){
   ['mg-validation','MotoGuard model accuracy, datasets and validation boundaries','docs/VALIDATION.md','/#evidence'],
   ['mg-training','MotoGuard training and model profiles','docs/TRAINING.md','/#evidence'],
   ['mg-api','MotoGuard API and inference interfaces','docs/API.md','/#assistant'],
-  ['mg-hardware','MotoGuard hardware handoff and sensor contracts','docs/HARDWARE_HANDOFF.md','/#fleet'],
-  ['mg-demo','MotoGuard jury demonstration guide','docs/DEMO_GUIDE.md','/#overview'],
+  ['mg-hardware','MotoGuard live rig, sensors and MQTT gateway','docs/LIVE_RIG.md','/#fleet'],
   ['mg-assistant','MotoGuard assistant capabilities, privacy and model setup','docs/ASSISTANT.md','/#assistant']
  ];
  const platform=sources.filter(s=>fs.existsSync(path.join(root,s[2]))).map(([id,title,file,url])=>({id,title,content:fs.readFileSync(path.join(root,file),'utf8'),category:'platform',kind:'platform',url,source:'MotoGuard project · '+file,tags:['MotoGuard','platform','prototype'],reviewed_at:'2026-11-30'}));
